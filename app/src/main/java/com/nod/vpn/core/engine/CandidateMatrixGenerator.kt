@@ -382,8 +382,8 @@ class CandidateMatrixGenerator {
         tier: SearchTier,
         fragmentProfileId: String?
     ): CandidateTuple {
-        val host = account.endpoint.substringBeforeLast(":")
-        val port = account.endpoint.substringAfterLast(":").toIntOrNull() ?: 2408
+        val host = account.endpointHost
+        val port = account.endpointPort
         val baseKey = buildCanonicalKey(EngineId.WARP, "WIREGUARD", host, port, "", "", "udp", "noise")
         val finalKey = if (fragmentProfileId != null) "$baseKey|frag=$fragmentProfileId" else baseKey
         return CandidateTuple(
