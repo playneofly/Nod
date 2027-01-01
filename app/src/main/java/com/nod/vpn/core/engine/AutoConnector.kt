@@ -75,8 +75,8 @@ class AutoConnector(
         }
         publishTelemetry()
 
-        val concurrency = computeConcurrencyBudget(settings.dataSaver, batteryPercent)
-        val perProbeTimeoutMs = if (settings.dataSaver) 4500L else 6000L
+        val concurrency = computeConcurrencyBudget(settings.dataSaverEnabled, batteryPercent)
+        val perProbeTimeoutMs = if (settings.dataSaverEnabled) 4500L else 6000L
 
         for (attempt in 0..maxRetries) {
             if (attempt > 0) {
