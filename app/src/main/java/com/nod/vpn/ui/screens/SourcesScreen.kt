@@ -144,7 +144,7 @@ fun SourcesScreen(
                     }
                     Text(
                         text = if (warpAccount != null) {
-                            "کلیدهای X25519 به‌صورت رمزنگاری‌شده (AES-256-GCM) ذخیره شده‌اند. Endpoint: ${${warpAccount.endpointHost}:${warpAccount.endpointPort}"
+                            "کلیدهای X25519 به‌صورت رمزنگاری‌شده (AES-256-GCM) ذخیره شده‌اند. Endpoint: ${warpAccount.endpointHost}:${warpAccount.endpointPort}"
                         } else {
                             "ثبت‌نام دستگاه رایگان روی سرور Cloudflare بدون نیاز به سرور شخصی. کلید خصوصی هرگز از دستگاه خارج نمی‌شود."
                         },
