@@ -54,7 +54,7 @@ class XrayCoreBridge(private val context: Context) {
         ensureInitialized()
         runCatching {
             val json = XrayConfigBuilder.buildFullConfig(config, options)
-            val delay = Libv2ray.measureOutboundDelay(json, XrayConfigBuilder.DELAY_TEST_URL)
+            val delay = Libv2ray.measureOutboundDelay(json, XrayConfigBuilder.DELAY_TEST_URL, 10000L)
             if (delay > 0L) delay else -1L
         }.getOrDefault(-1L)
     }
@@ -62,7 +62,7 @@ class XrayCoreBridge(private val context: Context) {
     suspend fun measureRawConfigDelay(configJson: String): Long = withContext(Dispatchers.IO) {
         ensureInitialized()
         runCatching {
-            val delay = Libv2ray.measureOutboundDelay(configJson, XrayConfigBuilder.DELAY_TEST_URL)
+            val delay = Libv2ray.measureOutboundDelay(configJson, XrayConfigBuilder.DELAY_TEST_URL, 10000L)
             if (delay > 0L) delay else -1L
         }.getOrDefault(-1L)
     }
