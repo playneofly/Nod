@@ -1,5 +1,7 @@
 package com.nod.vpn.core.engine
 
+import com.nod.vpn.core.intelligence.AUTO_COUNTRY_CODE
+import com.nod.vpn.core.intelligence.EndpointIntelligence
 import com.nod.vpn.data.model.EdgeScanResultEntity
 import com.nod.vpn.data.model.NetworkPathMemoryEntity
 import com.nod.vpn.data.model.ServerConfigEntity
@@ -60,6 +62,9 @@ class CandidateMatrixGenerator {
         var totalRaw = 0
         var pruned = 0
 
+        val targetCountry = settings.selectedCountryCode.trim().uppercase().ifBlank { AUTO_COUNTRY_CODE }
+        val strictCountryMode = targetCountry != AUTO_COUNTRY_CODE && requestedServerId == null
+
         val tier0 = mutableListOf<CandidateTuple>()
         val tier1 = mutableListOf<CandidateTuple>()
 
@@ -77,7 +82,7 @@ class CandidateMatrixGenerator {
                 pruned++
                 return false
             }
-            if (target.size + tier0.size + tier1.size >= budgetCap) {
+            if (tier0.size + tier1.size >= budgetCap) {
                 pruned++
                 return false
             }
@@ -86,6 +91,12 @@ class CandidateMatrixGenerator {
         }
 
         val serverById = servers.associateBy { it.id }
+        val scopedServers = if (strictCountryMode) {
+            servers.filter { EndpointIntelligence.extractCountry(it.name)?.code == targetCountry }
+        } else {
+            servers
+        }
+        val scopedServerById = scopedServers.associateBy { it.id }
 
         // Requested server always goes first in Tier 0
         if (requestedServerId != null) {
@@ -101,15 +112,15 @@ class CandidateMatrixGenerator {
 
         // Tier 0: Last working tuples for this operator/network + pinned user configs
         for (mem in memory) {
-            val srv = mem.serverId?.let { serverById[it] }
+            val srv = mem.serverId?.let { scopedServerById[it] }
             if (srv != null && srv.isUsable) {
                 tryAdd(tier0, serverToTuple(srv, SearchTier.TIER_0_MEMORY, PathTag.DIRECT))
-            } else if (mem.engineId == EngineId.WARP.name && warpAccount != null) {
+            } else if (!strictCountryMode && mem.engineId == EngineId.WARP.name && warpAccount != null) {
                 tryAdd(tier0, warpTuple(warpAccount, SearchTier.TIER_0_MEMORY, fragmentProfileId = null))
             }
         }
 
-        servers.filter { it.isPinned }.forEach { srv ->
+        scopedServers.filter { it.isPinned }.forEach { srv ->
             if (!srv.isUsable) {
                 totalRaw++
                 pruned++
@@ -119,7 +130,7 @@ class CandidateMatrixGenerator {
         }
 
         // Tier 1: Diverse beam — spread across enabled engines & protocols
-        val usableServers = servers.filter {
+        val usableServers = scopedServers.filter {
             if (!it.isUsable) {
                 totalRaw++
                 pruned++
@@ -161,20 +172,32 @@ class CandidateMatrixGenerator {
                             xrayInserted++
                         }
                     }
-                    // Optional fragment variant of the top server for TLS-DPI bypass
-                    val topSrv = usableServers.firstOrNull()
-                    if (topSrv != null && topSrv.security == "tls") {
+                    // Automatic TLS-Fragment variants for top TLS servers to bypass SNI/DPI filtering
+                    val tlsCandidates = usableServers.filter { it.security == "tls" }.take(if (settings.dataSaver) 1 else 3)
+                    tlsCandidates.forEachIndexed { idx, srv ->
                         tryAdd(
                             tier1,
                             serverToTuple(
-                                server = topSrv,
+                                server = srv,
                                 tier = SearchTier.TIER_1_BEAM,
                                 tag = PathTag.FRAGMENT,
                                 fragmentProfileId = "tlshello-light"
                             )
                         )
+                        if (idx == 0 && !settings.dataSaver) {
+                            tryAdd(
+                                tier1,
+                                serverToTuple(
+                                    server = srv,
+                                    tier = SearchTier.TIER_1_BEAM,
+                                    tag = PathTag.FRAGMENT,
+                                    fragmentProfileId = "tlshello-tight"
+                                )
+                            )
+                        }
                     }
                     // Optional CF-Edge override if user ran Edge Hunter
+                    val topSrv = usableServers.firstOrNull()
                     if (bestEdge != null && topSrv != null && (topSrv.transport == "ws" || topSrv.transport == "httpupgrade")) {
                         tryAdd(
                             tier1,
@@ -189,12 +212,14 @@ class CandidateMatrixGenerator {
                     }
                 }
                 EngineId.WARP -> {
-                    if (warpAccount != null) {
+                    // Never silently use WARP when user explicitly picked a target country
+                    if (!strictCountryMode && warpAccount != null) {
                         tryAdd(tier1, warpTuple(warpAccount, SearchTier.TIER_1_BEAM, fragmentProfileId = null))
                         tryAdd(tier1, warpTuple(warpAccount, SearchTier.TIER_1_BEAM, fragmentProfileId = "tlshello-tight"))
                     }
                 }
                 EngineId.PSIPHON -> {
+                    if (strictCountryMode) continue
                     val host = settings.psiphonManualCdnIp.trim().ifBlank { "auto-cdn" }
                     val key = buildCanonicalKey(EngineId.PSIPHON, "psiphon", host, 443, settings.psiphonManualSni, "/", "tls", "tls")
                     tryAdd(
@@ -214,6 +239,7 @@ class CandidateMatrixGenerator {
                     )
                 }
                 EngineId.TOR -> {
+                    if (strictCountryMode) continue
                     val bridgeVariant = if (settings.torCustomBridges.isNotBlank()) "custom" else "snowflake"
                     val key = buildCanonicalKey(EngineId.TOR, bridgeVariant, "tor-net", 443, "", "/", "pt", "tls")
                     tryAdd(
@@ -233,6 +259,7 @@ class CandidateMatrixGenerator {
                     )
                 }
                 EngineId.DNS_TUNNEL -> {
+                    if (strictCountryMode) continue
                     if (settings.enableDnsTunnelOptIn && settings.dnsTunnelDomain.isNotBlank()) {
                         val key = buildCanonicalKey(
                             EngineId.DNS_TUNNEL, "dnstt", settings.dnsTunnelResolver, 53,

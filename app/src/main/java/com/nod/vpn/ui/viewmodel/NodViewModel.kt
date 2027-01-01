@@ -16,7 +16,9 @@ import com.nod.vpn.core.discovery.DiscoveryStatus
 import com.nod.vpn.core.engine.BuildCoreCapabilities
 import com.nod.vpn.core.engine.EngineCapabilityRegistry
 import com.nod.vpn.core.engine.EngineRegistryEntry
+import com.nod.vpn.core.intelligence.AUTO_COUNTRY_CODE
 import com.nod.vpn.core.intelligence.CatalogSummary
+import com.nod.vpn.core.intelligence.CountryOption
 import com.nod.vpn.core.intelligence.EndpointIntelligence
 import com.nod.vpn.data.diagnostics.DiagnosticProbe
 import com.nod.vpn.data.diagnostics.DiagnosticReportBuilder
@@ -85,6 +87,10 @@ class NodViewModel(application: Application) : AndroidViewModel(application) {
     val catalogSummary: StateFlow<CatalogSummary> = servers
         .map { EndpointIntelligence.summarizeCatalog(it) }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), CatalogSummary(0, 0, 0, 0, 0))
+
+    val countryOptions: StateFlow<List<CountryOption>> = servers
+        .map { EndpointIntelligence.groupCountries(it) }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
 
     val subscriptions: StateFlow<List<SubscriptionEntity>> = repository.subscriptions
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
@@ -184,6 +190,30 @@ class NodViewModel(application: Application) : AndroidViewModel(application) {
     fun startConnectAfterPermission(serverId: Long? = null) {
         refreshOperator()
         NodVpnService.startConnect(app, serverId = serverId)
+    }
+
+    fun selectCountry(countryCode: String) {
+        val normalized = countryCode.trim().uppercase().ifBlank { AUTO_COUNTRY_CODE }
+        val previous = settings.value.selectedCountryCode
+        settingsStore.update { it.copy(selectedCountryCode = normalized) }
+        VpnStateHolder.update { it.copy(selectedCountryCode = normalized) }
+        val label = if (normalized == AUTO_COUNTRY_CODE) {
+            "خودکار (سریع‌ترین)"
+        } else {
+            EndpointIntelligence.countryByCode(normalized)?.let { "${it.flag} ${it.nameFa}" } ?: normalized
+        }
+        val activePhase = vpnState.value.phase
+        val isActive = activePhase == VpnPhase.CONNECTED ||
+            activePhase == VpnPhase.UNSTABLE ||
+            activePhase == VpnPhase.TESTING ||
+            activePhase == VpnPhase.CONNECTING ||
+            activePhase == VpnPhase.SWITCHING
+        if (isActive && previous != normalized && VpnService.prepare(app) == null) {
+            emitMessage("در حال تغییر مسیر به $label…")
+            NodVpnService.startConnect(app, serverId = null)
+        } else {
+            emitMessage("کشور مقصد: $label")
+        }
     }
 
     fun onVpnPermissionDenied() {

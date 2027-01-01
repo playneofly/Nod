@@ -68,14 +68,26 @@ class XrayEngine(
 
         _status.value = EngineStatus.PROBING
         val options = buildOptions(tuple, settings)
-        val delay = withTimeoutOrNull(timeoutMs) {
-            coreBridge.measureConfigDelay(server, options)
+        val outcome = withTimeoutOrNull(timeoutMs) {
+            coreBridge.measureConfigDelayDetailed(server, options, timeoutMs = timeoutMs)
         } ?: return ProbeResult(tuple, false, failureReason = ProbeFailureReason.TIMEOUT)
 
-        return if (delay > 0L) {
-            ProbeResult(tuple, true, delayMs = delay)
+        return if (outcome.delayMs > 0L) {
+            ProbeResult(tuple, true, delayMs = outcome.delayMs)
         } else {
-            ProbeResult(tuple, false, failureReason = ProbeFailureReason.HTTP_NOT_204)
+            val detail = outcome.errorDetail.orEmpty()
+            val reason = when {
+                detail.contains("tls", ignoreCase = true) ||
+                    detail.contains("handshake", ignoreCase = true) ||
+                    detail.contains("reset", ignoreCase = true) -> ProbeFailureReason.TLS_RESET
+                detail.contains("timeout", ignoreCase = true) ||
+                    detail.contains("deadline", ignoreCase = true) -> ProbeFailureReason.TIMEOUT
+                detail.contains("refused", ignoreCase = true) -> ProbeFailureReason.CONNECTION_REFUSED
+                detail.contains("delay=-1", ignoreCase = true) || detail.contains("delay=0", ignoreCase = true) -> ProbeFailureReason.TIMEOUT
+                detail.isNotBlank() -> ProbeFailureReason.CORE_ERROR
+                else -> ProbeFailureReason.CONNECTION_REFUSED
+            }
+            ProbeResult(tuple, false, failureReason = reason, detail = detail)
         }
     }
 

@@ -36,6 +36,9 @@ import com.nod.vpn.core.engine.PsiphonEngine
 import com.nod.vpn.core.engine.TorEngine
 import com.nod.vpn.core.engine.WarpEngine
 import com.nod.vpn.core.engine.XrayEngine
+import com.nod.vpn.core.intelligence.AUTO_COUNTRY_CODE
+import com.nod.vpn.core.intelligence.EndpointIntelligence
+import com.nod.vpn.core.network.ExitIpChecker
 import com.nod.vpn.core.network.NetworkEnvironment
 import com.nod.vpn.core.network.NetworkIntelligenceEngine
 import com.nod.vpn.core.network.NetworkSnapshot
@@ -219,12 +222,18 @@ class NodVpnService : VpnService() {
     ) {
         val operator = OperatorDetector.detectCurrent(this)
         lastOperatorKey = operator.key
+        val selectedCountry = settingsStore.settings.value.selectedCountryCode.ifBlank { AUTO_COUNTRY_CODE }
         // Step 1: Real Network Intelligence assessment (Wi-Fi/Mobile, DNS, Intranet vs Global)
         VpnStateHolder.update {
             it.copy(
                 phase = if (isSwitchAttempt) VpnPhase.SWITCHING else VpnPhase.TESTING,
                 statusText = getString(R.string.status_checking_network),
                 operatorDisplayName = operator.displayName,
+                selectedCountryCode = selectedCountry,
+                exitIp = null,
+                exitCountryCode = null,
+                exitCountryNameFa = null,
+                exitCountryFlag = null,
                 errorMessage = null,
                 diagnosticCause = DiagnosticCause.NONE,
                 diagnosticDetail = null
@@ -285,6 +294,15 @@ class NodVpnService : VpnService() {
         )
 
         if (matrix.orderedInitial.isEmpty()) {
+            val targetCountry = settings.selectedCountryCode.trim().uppercase().ifBlank { AUTO_COUNTRY_CODE }
+            if (targetCountry != AUTO_COUNTRY_CODE && requestedServerId == null) {
+                val cInfo = EndpointIntelligence.countryByCode(targetCountry)
+                val label = cInfo?.let { "${it.flag} ${it.nameFa}" } ?: targetCountry
+                failAndStop(
+                    "هیچ سروری برای کشور $label در منابع فعلی پیدا نشد. حالت «خودکار» را انتخاب کنید یا منابع را همگام‌سازی کنید."
+                )
+                return
+            }
             val finding = DiagnosticEngine.diagnoseFailure(
                 network = netSnap,
                 probeFailures = emptyList(),
@@ -522,6 +540,38 @@ class NodVpnService : VpnService() {
                 title = getString(R.string.notif_title_connected),
                 text = "${tuple.displayName} • $finalDelay ms"
             )
+            // Verify real exit IP and exit country strictly through the active tunnel proxy
+            serviceScope.launch {
+                val exitInfo = if (httpPort != null) {
+                    ExitIpChecker.fetchThroughLocalProxy(
+                        proxyType = java.net.Proxy.Type.HTTP,
+                        host = XrayConfigBuilder.LOCAL_SOCKS_HOST,
+                        port = httpPort,
+                        timeoutMs = 5500
+                    )
+                } else {
+                    ExitIpChecker.fetchThroughLocalProxy(
+                        proxyType = java.net.Proxy.Type.SOCKS,
+                        host = XrayConfigBuilder.LOCAL_SOCKS_HOST,
+                        port = engine.capabilities.localSocksPort,
+                        timeoutMs = 5500
+                    )
+                }
+                if (exitInfo != null && !manualDisconnect && activeTuple?.canonicalKey == tuple.canonicalKey) {
+                    VpnStateHolder.update { cur ->
+                        cur.copy(
+                            exitIp = exitInfo.ip,
+                            exitCountryCode = exitInfo.countryCode,
+                            exitCountryNameFa = exitInfo.countryNameFa,
+                            exitCountryFlag = exitInfo.countryFlag
+                        )
+                    }
+                    updateNotification(
+                        title = "${exitInfo.countryFlag} ${exitInfo.countryNameFa} • ${getString(R.string.notif_title_connected)}",
+                        text = "${exitInfo.ip} • $finalDelay ms"
+                    )
+                }
+            }
             startSpeedMonitor()
             startHealthMonitor(tuple, operator)
             if (settings.backgroundFasterSearch && !settings.dataSaver) {

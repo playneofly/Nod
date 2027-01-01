@@ -124,6 +124,7 @@ private fun NodAppRoot(viewModel: NodViewModel) {
     val settings by viewModel.settings.collectAsStateWithLifecycle()
     val servers by viewModel.servers.collectAsStateWithLifecycle()
     val catalogSummary by viewModel.catalogSummary.collectAsStateWithLifecycle()
+    val countryOptions by viewModel.countryOptions.collectAsStateWithLifecycle()
     val discoveryStatus by viewModel.discoveryStatus.collectAsStateWithLifecycle()
     val sources by viewModel.subscriptions.collectAsStateWithLifecycle()
     val operatorPrefs by viewModel.operatorPreferences.collectAsStateWithLifecycle()
@@ -302,10 +303,13 @@ private fun NodAppRoot(viewModel: NodViewModel) {
                                     catalogSummary = catalogSummary,
                                     discoveryStatus = discoveryStatus,
                                     isRefreshingDiscovery = isRefreshingSubs,
+                                    selectedCountryCode = settings.selectedCountryCode,
+                                    countryOptions = countryOptions,
                                     activeServer = activeServer,
                                     preferredServer = preferredServer,
                                     hasWarpAccount = warpAccount != null,
                                     onConnectClick = { requestConnect(null) },
+                                    onSelectCountry = { code -> viewModel.selectCountry(code) },
                                     onTriggerDiscovery = { viewModel.triggerDiscoveryNow() },
                                     onOpenConnectionDetails = { secondaryScreen = SecondaryScreen.ConnectionDetails },
                                     onImportClipboard = { viewModel.importFromClipboard() },

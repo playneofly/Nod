@@ -9,10 +9,13 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
@@ -22,24 +25,32 @@ import androidx.compose.material.icons.rounded.ArrowDownward
 import androidx.compose.material.icons.rounded.ArrowUpward
 import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.CellTower
+import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.ContentPaste
+import androidx.compose.material.icons.rounded.ExpandMore
+import androidx.compose.material.icons.rounded.Public
 import androidx.compose.material.icons.rounded.QrCode2
 import androidx.compose.material.icons.rounded.QrCodeScanner
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Route
 import androidx.compose.material.icons.rounded.RssFeed
 import androidx.compose.material.icons.rounded.Timer
+import androidx.compose.material.icons.rounded.VerifiedUser
 import androidx.compose.material.icons.rounded.Wifi
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -58,10 +69,14 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import com.nod.vpn.R
 import com.nod.vpn.core.discovery.DiscoveryPhase
 import com.nod.vpn.core.discovery.DiscoveryStatus
+import com.nod.vpn.core.intelligence.AUTO_COUNTRY_CODE
 import com.nod.vpn.core.intelligence.CatalogSummary
+import com.nod.vpn.core.intelligence.CountryOption
+import com.nod.vpn.core.intelligence.EndpointIntelligence
 import com.nod.vpn.data.model.OperatorInfo
 import com.nod.vpn.data.model.ServerConfigEntity
 import com.nod.vpn.data.model.VpnPhase
@@ -74,6 +89,7 @@ import com.nod.vpn.ui.components.TagChip
 import com.nod.vpn.ui.theme.JetBrainsMonoFontFamily
 import kotlinx.coroutines.delay
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun HomeScreen(
     vpnState: VpnRuntimeState,
@@ -82,10 +98,13 @@ fun HomeScreen(
     catalogSummary: CatalogSummary,
     discoveryStatus: DiscoveryStatus,
     isRefreshingDiscovery: Boolean,
+    selectedCountryCode: String,
+    countryOptions: List<CountryOption>,
     activeServer: ServerConfigEntity?,
     preferredServer: ServerConfigEntity?,
     hasWarpAccount: Boolean,
     onConnectClick: () -> Unit,
+    onSelectCountry: (String) -> Unit,
     onTriggerDiscovery: () -> Unit,
     onOpenConnectionDetails: () -> Unit,
     onImportClipboard: () -> Unit,
@@ -95,6 +114,7 @@ fun HomeScreen(
 ) {
     val scheme = MaterialTheme.colorScheme
     var showPathsSheet by remember { mutableStateOf(false) }
+    var showCountrySheet by remember { mutableStateOf(false) }
 
     var elapsedSeconds by remember { mutableLongStateOf(0L) }
     LaunchedEffect(vpnState.phase, vpnState.connectedAtEpochMs) {
@@ -267,7 +287,87 @@ fun HomeScreen(
                 }
             }
 
-            Spacer(modifier = Modifier.height(20.dp))
+            Spacer(modifier = Modifier.height(10.dp))
+
+            // Country selector bar (real discovered countries + AUTO fastest)
+            val normalizedCountry = selectedCountryCode.trim().uppercase().ifBlank { AUTO_COUNTRY_CODE }
+            val selectedOption = remember(countryOptions, normalizedCountry) {
+                countryOptions.firstOrNull { it.info.code == normalizedCountry }
+            }
+            val selectedCountryMeta = remember(normalizedCountry) {
+                if (normalizedCountry == AUTO_COUNTRY_CODE) null else EndpointIntelligence.countryByCode(normalizedCountry)
+            }
+            Surface(
+                onClick = { showCountrySheet = true },
+                shape = RoundedCornerShape(16.dp),
+                color = scheme.surface,
+                border = BorderStroke(
+                    1.dp,
+                    if (normalizedCountry == AUTO_COUNTRY_CODE) scheme.outlineVariant else scheme.primary.copy(alpha = 0.55f)
+                ),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(min = 52.dp)
+                    .testTag("home_country_selector_button")
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 14.dp, vertical = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    if (selectedCountryMeta != null) {
+                        Text(text = selectedCountryMeta.flag, fontSize = 22.sp)
+                    } else {
+                        Icon(
+                            imageVector = Icons.Rounded.Public,
+                            contentDescription = null,
+                            tint = scheme.primary,
+                            modifier = Modifier.size(22.dp)
+                        )
+                    }
+                    Spacer(modifier = Modifier.width(10.dp))
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = "کشور مقصد",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = scheme.onSurfaceVariant
+                        )
+                        val title = when {
+                            normalizedCountry == AUTO_COUNTRY_CODE -> "خودکار (سریع‌ترین مسیر)"
+                            selectedCountryMeta != null -> selectedCountryMeta.nameFa
+                            else -> normalizedCountry
+                        }
+                        val sub = when {
+                            normalizedCountry == AUTO_COUNTRY_CODE -> "${countryOptions.size} کشور شناسایی‌شده از $serverCount سرور"
+                            selectedOption != null -> "${selectedOption.serverCount} سرور • ${selectedOption.connectableCount} تاییدشده"
+                            else -> "سروری در منابع فعلی یافت نشد"
+                        }
+                        Text(
+                            text = title,
+                            style = MaterialTheme.typography.labelLarge,
+                            fontWeight = FontWeight.SemiBold,
+                            color = scheme.onSurface,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        Text(
+                            text = sub,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = scheme.onSurfaceVariant,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                    Icon(
+                        imageVector = Icons.Rounded.ExpandMore,
+                        contentDescription = "تغییر کشور",
+                        tint = scheme.onSurfaceVariant
+                    )
+                }
+            }
+
+            Spacer(modifier = Modifier.height(16.dp))
 
             ConnectOrb(phase = vpnState.phase, onClick = onConnectClick)
 
@@ -327,6 +427,16 @@ fun HomeScreen(
                             style = MaterialTheme.typography.bodySmall,
                             color = scheme.onSurface
                         )
+                        val diagDetail = vpnState.diagnosticDetail
+                        if (!diagDetail.isNullOrBlank()) {
+                            Text(
+                                text = diagDetail,
+                                style = MaterialTheme.typography.labelSmall.copy(fontFamily = JetBrainsMonoFontFamily),
+                                color = scheme.onSurfaceVariant,
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
                     }
                 }
             }
@@ -393,6 +503,54 @@ fun HomeScreen(
                                 label = stringResource(R.string.home_up_label),
                                 value = formatSpeed(vpnState.txBytesPerSec),
                                 icon = Icons.Rounded.ArrowUpward
+                            )
+                        }
+                        val verifiedExitIp = vpnState.exitIp
+                        if (verifiedExitIp != null) {
+                            Surface(
+                                shape = RoundedCornerShape(12.dp),
+                                color = scheme.primary.copy(alpha = 0.12f),
+                                border = BorderStroke(1.dp, scheme.primary.copy(alpha = 0.3f)),
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(horizontal = 12.dp, vertical = 8.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.SpaceBetween
+                                ) {
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Rounded.VerifiedUser,
+                                            contentDescription = "آی‌پی تاییدشده",
+                                            tint = scheme.primary,
+                                            modifier = Modifier.size(16.dp)
+                                        )
+                                        Text(
+                                            text = "${vpnState.exitCountryFlag.orEmpty()} ${vpnState.exitCountryNameFa.orEmpty()}".trim(),
+                                            style = MaterialTheme.typography.labelLarge,
+                                            fontWeight = FontWeight.SemiBold,
+                                            color = scheme.onSurface
+                                        )
+                                    }
+                                    Text(
+                                        text = verifiedExitIp,
+                                        style = MaterialTheme.typography.labelMedium.copy(fontFamily = JetBrainsMonoFontFamily),
+                                        color = scheme.primary
+                                    )
+                                }
+                            }
+                        } else {
+                            Text(
+                                text = "در حال تایید IP و کشور واقعی خروجی…",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = scheme.onSurfaceVariant,
+                                modifier = Modifier.fillMaxWidth(),
+                                textAlign = TextAlign.Center
                             )
                         }
                         SpeedSparkline(samples = vpnState.speedHistory, lineColor = scheme.primary)
@@ -517,6 +675,148 @@ fun HomeScreen(
             telemetry = vpnState.matrixTelemetry,
             onDismiss = { showPathsSheet = false }
         )
+    }
+
+    if (showCountrySheet) {
+        val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+        ModalBottomSheet(
+            onDismissRequest = { showCountrySheet = false },
+            sheetState = sheetState,
+            containerColor = scheme.surface
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 20.dp)
+                    .padding(bottom = 24.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Text(
+                    text = "انتخاب کشور مقصد",
+                    style = MaterialTheme.typography.titleLarge,
+                    fontWeight = FontWeight.Bold,
+                    color = scheme.onSurface
+                )
+                Text(
+                    text = "فقط کشورهایی که واقعاً در سرورهای دریافت‌شده وجود دارند نمایش داده می‌شوند. پس از اتصال، IP و کشور واقعی خروجی تایید می‌شود.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = scheme.onSurfaceVariant
+                )
+
+                val currentCode = selectedCountryCode.trim().uppercase().ifBlank { AUTO_COUNTRY_CODE }
+                CountryRowItem(
+                    leadingEmoji = null,
+                    title = "خودکار (سریع‌ترین مسیر)",
+                    subtitle = "تلاش هوشمند میان همه سرورها و موتورها + Fragment خودکار",
+                    selected = currentCode == AUTO_COUNTRY_CODE,
+                    testTag = "country_option_auto",
+                    onClick = {
+                        showCountrySheet = false
+                        onSelectCountry(AUTO_COUNTRY_CODE)
+                    }
+                )
+
+                HorizontalDivider(color = scheme.outlineVariant)
+
+                if (countryOptions.isEmpty()) {
+                    Text(
+                        text = "هنوز کشوری در نام سرورها شناسایی نشده است. از دکمه همگام‌سازی در صفحه خانه استفاده کنید.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = scheme.onSurfaceVariant,
+                        modifier = Modifier.padding(vertical = 12.dp),
+                        textAlign = TextAlign.Center
+                    )
+                } else {
+                    LazyColumn(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(max = 360.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        items(countryOptions, key = { it.info.code }) { option ->
+                            CountryRowItem(
+                                leadingEmoji = option.info.flag,
+                                title = option.info.nameFa,
+                                subtitle = "${option.serverCount} سرور • ${option.connectableCount} تاییدشده",
+                                selected = currentCode == option.info.code,
+                                testTag = "country_option_${option.info.code.lowercase()}",
+                                onClick = {
+                                    showCountrySheet = false
+                                    onSelectCountry(option.info.code)
+                                }
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun CountryRowItem(
+    leadingEmoji: String?,
+    title: String,
+    subtitle: String,
+    selected: Boolean,
+    testTag: String,
+    onClick: () -> Unit
+) {
+    val scheme = MaterialTheme.colorScheme
+    Surface(
+        onClick = onClick,
+        shape = RoundedCornerShape(14.dp),
+        color = if (selected) scheme.primary.copy(alpha = 0.14f) else scheme.surfaceVariant.copy(alpha = 0.65f),
+        border = BorderStroke(
+            1.dp,
+            if (selected) scheme.primary else scheme.outlineVariant
+        ),
+        modifier = Modifier
+            .fillMaxWidth()
+            .heightIn(min = 56.dp)
+            .testTag(testTag)
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 14.dp, vertical = 10.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            if (leadingEmoji != null) {
+                Text(text = leadingEmoji, fontSize = 24.sp)
+            } else {
+                Icon(
+                    imageVector = Icons.Rounded.Public,
+                    contentDescription = null,
+                    tint = scheme.primary,
+                    modifier = Modifier.size(24.dp)
+                )
+            }
+            Spacer(modifier = Modifier.width(12.dp))
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = title,
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.SemiBold,
+                    color = scheme.onSurface
+                )
+                Text(
+                    text = subtitle,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = scheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+            if (selected) {
+                Icon(
+                    imageVector = Icons.Rounded.CheckCircle,
+                    contentDescription = "انتخاب‌شده",
+                    tint = scheme.primary,
+                    modifier = Modifier.size(22.dp)
+                )
+            }
+        }
     }
 }
 

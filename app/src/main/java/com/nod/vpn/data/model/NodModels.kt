@@ -190,6 +190,11 @@ data class VpnRuntimeState(
     val networkSnapshot: com.nod.vpn.core.network.NetworkSnapshot? = null,
     val coreVersion: String? = null,
     val operatorDisplayName: String = "",
+    val selectedCountryCode: String = "AUTO",
+    val exitIp: String? = null,
+    val exitCountryCode: String? = null,
+    val exitCountryNameFa: String? = null,
+    val exitCountryFlag: String? = null,
     val pathsTimeline: List<com.nod.vpn.core.engine.PathTimelineEntry> = emptyList(),
     val matrixTelemetry: com.nod.vpn.core.engine.MatrixTelemetry = com.nod.vpn.core.engine.MatrixTelemetry()
 )

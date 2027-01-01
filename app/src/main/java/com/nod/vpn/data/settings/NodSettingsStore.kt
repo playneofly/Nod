@@ -69,6 +69,7 @@ data class NodSettings(
     val enableDnsTunnelOptIn: Boolean = false,
     val dnsTunnelDomain: String = "",
     val dnsTunnelResolver: String = "1.1.1.1",
+    val selectedCountryCode: String = "AUTO",
     val sourcesSeeded: Boolean = false
 )
 

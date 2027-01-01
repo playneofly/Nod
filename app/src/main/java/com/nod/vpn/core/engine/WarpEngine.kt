@@ -67,20 +67,27 @@ class WarpEngine(
             ?: return ProbeResult(tuple, false, failureReason = ProbeFailureReason.MISSING_CONFIG, detail = "WARP ثبت‌نام نشده است")
 
         _status.value = EngineStatus.PROBING
-        val configJson = XrayConfigBuilder.buildWarpConfig(
+        val configJson = XrayConfigBuilder.buildWarpProbeConfig(
             account = account,
-            routingProfile = settings.routingProfile,
             fragmentProfile = tuple.fragmentProfileId?.let(fragmentLookup),
             endpointOverride = tuple.overrideAddress?.let { "$it:${tuple.port}" }
         )
-        val delay = withTimeoutOrNull(timeoutMs) {
-            coreBridge.measureRawConfigDelay(configJson)
+        val outcome = withTimeoutOrNull(timeoutMs) {
+            coreBridge.measureRawConfigDelayDetailed(configJson, timeoutMs = timeoutMs)
         } ?: return ProbeResult(tuple, false, failureReason = ProbeFailureReason.TIMEOUT)
 
-        return if (delay > 0L) {
-            ProbeResult(tuple, true, delayMs = delay)
+        return if (outcome.delayMs > 0L) {
+            ProbeResult(tuple, true, delayMs = outcome.delayMs)
         } else {
-            ProbeResult(tuple, false, failureReason = ProbeFailureReason.HTTP_NOT_204)
+            val detail = outcome.errorDetail.orEmpty()
+            val reason = when {
+                detail.contains("tls", ignoreCase = true) || detail.contains("reset", ignoreCase = true) -> ProbeFailureReason.TLS_RESET
+                detail.contains("timeout", ignoreCase = true) || detail.contains("deadline", ignoreCase = true) -> ProbeFailureReason.TIMEOUT
+                detail.contains("refused", ignoreCase = true) -> ProbeFailureReason.CONNECTION_REFUSED
+                detail.isNotBlank() -> ProbeFailureReason.CORE_ERROR
+                else -> ProbeFailureReason.TIMEOUT
+            }
+            ProbeResult(tuple, false, failureReason = reason, detail = detail)
         }
     }
 

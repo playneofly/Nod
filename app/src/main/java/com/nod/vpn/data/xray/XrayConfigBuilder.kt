@@ -72,6 +72,38 @@ object XrayConfigBuilder {
     }
 
     /**
+     * Port-free outbound-only config for Libv2ray.measureOutboundDelay().
+     * Running parallel probes with hardcoded 10808/10809 inbounds causes immediate
+     * "address already in use" / config failures across concurrent coroutines.
+     */
+    fun buildProbeConfig(
+        config: ServerConfigEntity,
+        options: XrayBuildOptions = XrayBuildOptions()
+    ): String {
+        val outbounds = mutableListOf<JsonObject>()
+        val dialerTag = when {
+            !options.dialerProxyTag.isNullOrBlank() -> options.dialerProxyTag
+            options.fragmentProfile != null -> "fragment-out"
+            else -> null
+        }
+
+        val proxyOutbound = buildProxyOutbound(
+            config = config,
+            tag = "proxy",
+            options = options.copy(dialerProxyTag = dialerTag)
+        ) ?: error("Unsupported or invalid proxy URI for ${config.protocolEnum.label}")
+
+        outbounds.add(proxyOutbound)
+        if (options.fragmentProfile != null) {
+            outbounds.add(buildFragmentFreedomOutbound(options.fragmentProfile))
+        }
+        outbounds.add(buildDirectOutbound())
+        outbounds.add(buildBlockOutbound())
+
+        return encodeProbeConfig(outbounds = outbounds)
+    }
+
+    /**
      * Builds a cascaded/chained hop configuration (e.g. [Edge/Fragment -> Xray -> WARP]).
      * Enforces cycle detection and hard hop limit (MAX_CHAIN_HOPS).
      */
@@ -175,6 +207,72 @@ object XrayConfigBuilder {
         outbounds.add(buildBlockOutbound())
 
         return encodeFullConfig(outbounds = outbounds, routingProfile = routingProfile)
+    }
+
+    fun buildWarpProbeConfig(
+        account: WarpAccount,
+        fragmentProfile: FragmentProfile? = null,
+        endpointOverride: String? = null
+    ): String {
+        val endpoint = endpointOverride?.takeIf { it.isNotBlank() } ?: account.endpoint
+        val outbounds = mutableListOf<JsonObject>()
+        val dialerTag = if (fragmentProfile != null) "fragment-out" else null
+
+        outbounds.add(
+            buildJsonObject {
+                put("tag", "proxy")
+                put("protocol", "wireguard")
+                put("settings", buildJsonObject {
+                    put("secretKey", account.privateKey)
+                    put("address", buildJsonArray {
+                        add(JsonPrimitive("${account.addressV4}/32"))
+                        add(JsonPrimitive("${account.addressV6}/128"))
+                    })
+                    put("peers", buildJsonArray {
+                        add(buildJsonObject {
+                            put("publicKey", account.peerPublicKey)
+                            put("endpoint", endpoint)
+                            put("allowedIPs", buildJsonArray {
+                                add(JsonPrimitive("0.0.0.0/0"))
+                                add(JsonPrimitive("::/0"))
+                            })
+                        })
+                    })
+                    put("mtu", 1280)
+                    if (account.reserved.size == 3) {
+                        put("reserved", buildJsonArray {
+                            account.reserved.forEach { add(JsonPrimitive(it)) }
+                        })
+                    }
+                })
+                if (dialerTag != null) {
+                    put("streamSettings", buildJsonObject {
+                        put("sockopt", buildJsonObject {
+                            put("dialerProxy", dialerTag)
+                        })
+                    })
+                }
+            }
+        )
+
+        if (fragmentProfile != null) {
+            outbounds.add(buildFragmentFreedomOutbound(fragmentProfile))
+        }
+        outbounds.add(buildDirectOutbound())
+        outbounds.add(buildBlockOutbound())
+
+        return encodeProbeConfig(outbounds = outbounds)
+    }
+
+    private fun encodeProbeConfig(outbounds: List<JsonObject>): String {
+        val root = buildJsonObject {
+            put("log", buildJsonObject {
+                put("loglevel", "warning")
+            })
+            put("inbounds", buildJsonArray {})
+            put("outbounds", JsonArray(outbounds))
+        }
+        return json.encodeToString(JsonObject.serializer(), root)
     }
 
     private fun encodeFullConfig(

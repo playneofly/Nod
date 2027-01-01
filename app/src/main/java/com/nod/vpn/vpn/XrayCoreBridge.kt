@@ -18,7 +18,13 @@ import java.util.concurrent.atomic.AtomicInteger
 
 data class DelayTestResult(
     val server: ServerConfigEntity,
-    val delayMs: Long
+    val delayMs: Long,
+    val errorDetail: String? = null
+)
+
+data class CoreDelayOutcome(
+    val delayMs: Long,
+    val errorDetail: String? = null
 )
 
 class XrayCoreBridge(private val context: Context) {
@@ -46,26 +52,59 @@ class XrayCoreBridge(private val context: Context) {
         return Libv2ray.newCoreController(handler)
     }
 
+    suspend fun measureConfigDelayDetailed(
+        config: ServerConfigEntity,
+        options: XrayBuildOptions = XrayBuildOptions(),
+        timeoutMs: Long = 8000L
+    ): CoreDelayOutcome = withContext(Dispatchers.IO) {
+        if (!config.isUsable) {
+            return@withContext CoreDelayOutcome(-1L, config.unsupportedReason ?: "UNSUPPORTED_BY_CORE")
+        }
+        try {
+            ensureInitialized()
+            // Use port-free probe config so concurrent probes never collide on 10808/10809
+            val json = XrayConfigBuilder.buildProbeConfig(config, options)
+            val delay = Libv2ray.measureOutboundDelay(json, XrayConfigBuilder.DELAY_TEST_URL, timeoutMs)
+            if (delay > 0L) {
+                CoreDelayOutcome(delayMs = delay)
+            } else {
+                CoreDelayOutcome(delayMs = -1L, errorDetail = "delay=$delay")
+            }
+        } catch (e: Throwable) {
+            CoreDelayOutcome(
+                delayMs = -1L,
+                errorDetail = "${e.javaClass.simpleName}: ${e.message?.take(120).orEmpty()}"
+            )
+        }
+    }
+
     suspend fun measureConfigDelay(
         config: ServerConfigEntity,
         options: XrayBuildOptions = XrayBuildOptions()
-    ): Long = withContext(Dispatchers.IO) {
-        if (!config.isUsable) return@withContext -1L
-        ensureInitialized()
-        runCatching {
-            val json = XrayConfigBuilder.buildFullConfig(config, options)
-            val delay = Libv2ray.measureOutboundDelay(json, XrayConfigBuilder.DELAY_TEST_URL, 10000L)
-            if (delay > 0L) delay else -1L
-        }.getOrDefault(-1L)
+    ): Long = measureConfigDelayDetailed(config, options).delayMs
+
+    suspend fun measureRawConfigDelayDetailed(
+        configJson: String,
+        timeoutMs: Long = 8000L
+    ): CoreDelayOutcome = withContext(Dispatchers.IO) {
+        try {
+            ensureInitialized()
+            val delay = Libv2ray.measureOutboundDelay(configJson, XrayConfigBuilder.DELAY_TEST_URL, timeoutMs)
+            if (delay > 0L) {
+                CoreDelayOutcome(delayMs = delay)
+            } else {
+                CoreDelayOutcome(delayMs = -1L, errorDetail = "delay=$delay")
+            }
+        } catch (e: Throwable) {
+            CoreDelayOutcome(
+                delayMs = -1L,
+                errorDetail = "${e.javaClass.simpleName}: ${e.message?.take(120).orEmpty()}"
+            )
+        }
     }
 
-    suspend fun measureRawConfigDelay(configJson: String): Long = withContext(Dispatchers.IO) {
-        ensureInitialized()
-        runCatching {
-            val delay = Libv2ray.measureOutboundDelay(configJson, XrayConfigBuilder.DELAY_TEST_URL, 10000L)
-            if (delay > 0L) delay else -1L
-        }.getOrDefault(-1L)
-    }
+    suspend fun measureRawConfigDelay(configJson: String): Long =
+        measureRawConfigDelayDetailed(configJson).delayMs
 
     suspend fun measureBatchParallel(
         configs: List<ServerConfigEntity>,
@@ -81,10 +120,14 @@ class XrayCoreBridge(private val context: Context) {
 
         configs.map { config ->
             async(Dispatchers.IO) {
-                val delay = semaphore.withPermit {
-                    measureConfigDelay(config)
+                val outcome = semaphore.withPermit {
+                    measureConfigDelayDetailed(config)
                 }
-                val result = DelayTestResult(server = config, delayMs = delay)
+                val result = DelayTestResult(
+                    server = config,
+                    delayMs = outcome.delayMs,
+                    errorDetail = outcome.errorDetail
+                )
                 onEachResult(result, completed.incrementAndGet(), total)
                 result
             }
