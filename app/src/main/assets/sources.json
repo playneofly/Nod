@@ -1,44 +1,47 @@
-[
-  {
-    "id": "radikal-iran",
-    "name": "0xRadikal Iran",
-    "url": "https://raw.githubusercontent.com/0xRadikal/Free-v2ray-Configs/main/iran/configs.txt",
-    "mirrorGroup": "0xradikal-iran",
-    "enabled": true
-  },
-  {
-    "id": "radikal-top100",
-    "name": "0xRadikal Top 100",
-    "url": "https://raw.githubusercontent.com/0xRadikal/Free-v2ray-Configs/main/top100.txt",
-    "mirrorGroup": "0xradikal-top100",
-    "enabled": true
-  },
-  {
-    "id": "morpheus-verified-raw",
-    "name": "Morpheus Verified (GitHub)",
-    "url": "https://raw.githubusercontent.com/morpheusadam/v2ray-config/main/subs/bundles/verified-iran.txt",
-    "mirrorGroup": "morpheus-verified-iran",
-    "enabled": true
-  },
-  {
-    "id": "morpheus-verified-jsdelivr",
-    "name": "Morpheus Verified (jsDelivr)",
-    "url": "https://cdn.jsdelivr.net/gh/morpheusadam/v2ray-config@main/subs/bundles/verified-iran.txt",
-    "mirrorGroup": "morpheus-verified-iran",
-    "enabled": true
-  },
-  {
-    "id": "matinghanbari-super",
-    "name": "MatinGhanbari Super Sub",
-    "url": "https://raw.githubusercontent.com/MatinGhanbari/v2ray-configs/main/subscriptions/v2ray/super-sub.txt",
-    "mirrorGroup": "matinghanbari-super",
-    "enabled": true
-  },
-  {
-    "id": "barryfar-sub1",
-    "name": "Barry-far Sub1",
-    "url": "https://raw.githubusercontent.com/barry-far/V2ray-config/main/Sub1.txt",
-    "mirrorGroup": "barryfar-sub1",
-    "enabled": true
-  }
-]
+{
+  "version": 2,
+  "sources": [
+    {
+      "id": "radikal-iran",
+      "name": "0xRadikal Iran",
+      "url": "https://raw.githubusercontent.com/0xRadikal/Free-v2ray-Configs/main/iran/configs.txt",
+      "mirrorGroup": "0xradikal-iran",
+      "enabled": true
+    },
+    {
+      "id": "radikal-top100",
+      "name": "0xRadikal Top 100",
+      "url": "https://raw.githubusercontent.com/0xRadikal/Free-v2ray-Configs/main/top100.txt",
+      "mirrorGroup": "0xradikal-top100",
+      "enabled": true
+    },
+    {
+      "id": "morpheus-verified-raw",
+      "name": "Morpheus Verified (GitHub)",
+      "url": "https://raw.githubusercontent.com/morpheusadam/v2ray-config/main/subs/bundles/verified-iran.txt",
+      "mirrorGroup": "morpheus-verified-iran",
+      "enabled": true
+    },
+    {
+      "id": "morpheus-verified-jsdelivr",
+      "name": "Morpheus Verified (jsDelivr)",
+      "url": "https://cdn.jsdelivr.net/gh/morpheusadam/v2ray-config@main/subs/bundles/verified-iran.txt",
+      "mirrorGroup": "morpheus-verified-iran",
+      "enabled": true
+    },
+    {
+      "id": "matinghanbari-super",
+      "name": "MatinGhanbari Super Sub",
+      "url": "https://raw.githubusercontent.com/MatinGhanbari/v2ray-configs/main/subscriptions/v2ray/super-sub.txt",
+      "mirrorGroup": "matinghanbari-super",
+      "enabled": true
+    },
+    {
+      "id": "barryfar-sub1",
+      "name": "Barry-far Sub1",
+      "url": "https://raw.githubusercontent.com/barry-far/V2ray-config/main/Sub1.txt",
+      "mirrorGroup": "barryfar-sub1",
+      "enabled": true
+    }
+  ]
+}
