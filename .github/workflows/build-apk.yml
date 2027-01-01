@@ -46,6 +46,9 @@ jobs:
 
       - name: Set up Android SDK
         uses: android-actions/setup-android@v3
+        with:
+          accept-android-sdk-licenses: true
+          packages: platform-tools
 
       - name: Install required Android SDK packages
         run: |
@@ -81,7 +84,6 @@ jobs:
           test -s app/libs/libv2ray.aar
           unzip -t app/libs/libv2ray.aar > /dev/null
 
-          # Verify expected ABIs and gomobile Java API surface
           unzip -l app/libs/libv2ray.aar | grep -q "classes.jar" || { echo "::error::libv2ray.aar missing classes.jar"; exit 1; }
           unzip -l app/libs/libv2ray.aar | grep -q "jni/arm64-v8a/libgojni.so" || { echo "::error::libv2ray.aar missing arm64-v8a libgojni.so"; exit 1; }
 
@@ -129,7 +131,6 @@ jobs:
           test -s app/libs/hev-socks5-tunnel.aar
           unzip -t app/libs/hev-socks5-tunnel.aar > /dev/null
 
-          # Verify expected ABIs and JNI binding class
           unzip -l app/libs/hev-socks5-tunnel.aar | grep -q "classes.jar" || { echo "::error::hev-socks5-tunnel.aar missing classes.jar"; exit 1; }
           unzip -l app/libs/hev-socks5-tunnel.aar | grep -q "jni/arm64-v8a/libhev-socks5-tunnel.so" || { echo "::error::hev-socks5-tunnel.aar missing arm64-v8a libhev-socks5-tunnel.so"; exit 1; }
 
@@ -188,7 +189,6 @@ jobs:
           printf '%s' "$KEYSTORE_BASE64" | tr -d '\r\n ' | base64 --decode > "$KEYSTORE_PATH"
           test -s "$KEYSTORE_PATH"
 
-          # Validate keystore credentials and alias before signing
           keytool -list \
             -keystore "$KEYSTORE_PATH" \
             -storepass:env KEYSTORE_PASSWORD \
