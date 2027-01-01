@@ -88,10 +88,10 @@ fun AboutNodScreen(
                 Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text("اصول فنی و صداقت", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
                     Text(
-                        text = "• بدون سرور جعلی، بدون اتصال نمایشی و بدون آنالیتیکس.\n" +
-                            "• وضعیت «متصل» تنها پس از گذر موفق بررسی HTTP 204 از داخل تونل فعال نمایش داده می‌شود.\n" +
-                            "• کشف، اعتبارسنجی، رتبه‌بندی و انتخاب مسیر به‌صورت خودکار انجام می‌شود.\n" +
-                            "• کلیدهای خصوصی و کش منابع با رمزنگاری AES-256-GCM در Android Keystore نگهداری می‌شوند.\n" +
+                        text = "• بدون نیاز به کانفیگ دستی؛ انتخاب کشور و اتصال با یک دکمه.\n" +
+                            "• بدون سرور جعلی، بدون اتصال نمایشی و بدون آنالیتیکس.\n" +
+                            "• وضعیت «متصل» تنها پس از گذر موفق بررسی HTTP 204 از داخل تونل نمایش داده می‌شود و IP و کشور واقعی خروجی بررسی می‌گردد.\n" +
+                            "• تمام کلیدها با رمزنگاری AES-256-GCM فقط روی همین دستگاه نگهداری می‌شوند.\n" +
                             "• نسخه هسته Xray: ${coreVersion ?: "وابسته به بیلد CI"}",
                         style = MaterialTheme.typography.bodyMedium,
                         color = scheme.onSurfaceVariant

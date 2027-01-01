@@ -164,9 +164,25 @@ class NodViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch {
             _isRefreshingSubs.value = true
             val useTunnel = vpnState.value.phase == VpnPhase.CONNECTED
-            val result = discoveryEngine.runFullDiscovery(useLocalTunnelProxy = useTunnel, validateTopLimit = 12)
+            discoveryEngine.runFullDiscovery(useLocalTunnelProxy = useTunnel, validateTopLimit = 12)
             _isRefreshingSubs.value = false
-            emitMessage("کشف خودکار پایان یافت: ${result.validatedConnectable} مسیر تاییدشده از ${result.healthySources} منبع سالم")
+            val count = countryOptions.value.size
+            if (count > 0) {
+                emitMessage("$count کشور به‌روزرسانی شد")
+            } else {
+                emitMessage("دریافت لیست کشورها ناموفق بود؛ وضعیت شبکه را بررسی کنید")
+            }
+        }
+    }
+
+    fun silentRefreshLocationsIfEmpty() {
+        if (_isRefreshingSubs.value || servers.value.isNotEmpty()) return
+        viewModelScope.launch {
+            _isRefreshingSubs.value = true
+            runCatching {
+                discoveryEngine.runFullDiscovery(useLocalTunnelProxy = false, validateTopLimit = 8)
+            }
+            _isRefreshingSubs.value = false
         }
     }
 

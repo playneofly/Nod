@@ -103,7 +103,7 @@
 
     <string name="settings_title">تنظیمات</string>
     <string name="privacy_title">حریم خصوصی و هسته</string>
-    <string name="privacy_body">هیچ ابزار آنالیتیکس، تبلیغات یا ارسال لاگ در Nod وجود ندارد. تمام کانفیگ‌ها و کلیدها با رمزنگاری AES-256-GCM فقط روی همین دستگاه ذخیره می‌شوند.</string>
+    <string name="privacy_body">هیچ ابزار آنالیتیکس، تبلیغات یا ارسال لاگ در Nod وجود ندارد. تنظیمات و کلیدهای اتصال فقط با رمزنگاری AES-256-GCM روی همین دستگاه نگهداری می‌شوند.</string>
     <string name="engine_label">موتورهای فعال: Xray-core + hev-socks5-tunnel</string>
     <string name="core_version_label">نسخه هسته: %1$s</string>
 

@@ -48,6 +48,7 @@ import com.nod.vpn.data.model.Protocol
 import com.nod.vpn.data.model.VpnPhase
 import com.nod.vpn.data.network.OperatorDetector
 import com.nod.vpn.data.settings.EngineId
+import com.nod.vpn.data.warp.WarpRegistrar
 import com.nod.vpn.data.xray.XrayConfigBuilder
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -256,14 +257,28 @@ class NodVpnService : VpnService() {
         }
 
         val settings = settingsStore.settings.value
+        val targetCountry = settings.selectedCountryCode.trim().uppercase().ifBlank { AUTO_COUNTRY_CODE }
         var servers = repository.getAllServers()
-        val warpAccount = settingsStore.loadWarpAccount()
+        var warpAccount = settingsStore.loadWarpAccount()
 
-        // Step 2: Automatically discover & sync sources if catalog is empty and network is reachable
-        if (servers.isEmpty() && warpAccount == null && (netSnap.globalInternetReachable || netSnap.intranetReachable)) {
-            VpnStateHolder.update { it.copy(statusText = getString(R.string.status_fetching_sources)) }
+        val countryHasNodes = targetCountry == AUTO_COUNTRY_CODE ||
+            servers.any { it.isUsable && EndpointIntelligence.extractCountry(it.name)?.code == targetCountry }
+
+        // Step 2: Silently refresh real relay pools if local cache is empty or lacks the chosen country
+        if ((servers.isEmpty() || !countryHasNodes) && (netSnap.globalInternetReachable || netSnap.intranetReachable)) {
+            VpnStateHolder.update { it.copy(statusText = "در حال به‌روزرسانی لیست کشورها…") }
             runCatching { container.discoveryEngine.runFullDiscovery(useLocalTunnelProxy = false, validateTopLimit = 8) }
             servers = repository.getAllServers()
+        }
+
+        // Step 3: In AUTO mode, silently provision a real free Cloudflare WARP account once (zero user setup)
+        if (targetCountry == AUTO_COUNTRY_CODE && requestedServerId == null && warpAccount == null && netSnap.globalInternetReachable) {
+            VpnStateHolder.update { it.copy(statusText = "در حال آماده‌سازی مسیر هوشمند…") }
+            val reg = runCatching { WarpRegistrar.registerFreeAccount() }.getOrNull()
+            if (reg is WarpRegistrar.RegisterResult.Success) {
+                settingsStore.saveWarpAccount(reg.account)
+                warpAccount = reg.account
+            }
         }
 
         val memory = repository.getTopWorkingTuples(operator.key)
@@ -294,12 +309,11 @@ class NodVpnService : VpnService() {
         )
 
         if (matrix.orderedInitial.isEmpty()) {
-            val targetCountry = settings.selectedCountryCode.trim().uppercase().ifBlank { AUTO_COUNTRY_CODE }
             if (targetCountry != AUTO_COUNTRY_CODE && requestedServerId == null) {
                 val cInfo = EndpointIntelligence.countryByCode(targetCountry)
                 val label = cInfo?.let { "${it.flag} ${it.nameFa}" } ?: targetCountry
                 failAndStop(
-                    "هیچ سروری برای کشور $label در منابع فعلی پیدا نشد. حالت «خودکار» را انتخاب کنید یا منابع را همگام‌سازی کنید."
+                    "در حال حاضر مسیری برای $label در دسترس نیست. حالت «خودکار» را انتخاب کنید یا لحظه‌ای دیگر دوباره تلاش کنید."
                 )
                 return
             }

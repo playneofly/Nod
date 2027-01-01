@@ -27,13 +27,9 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.outlined.Dns
 import androidx.compose.material.icons.outlined.Home
-import androidx.compose.material.icons.outlined.RssFeed
 import androidx.compose.material.icons.outlined.Settings
-import androidx.compose.material.icons.rounded.Dns
 import androidx.compose.material.icons.rounded.Home
-import androidx.compose.material.icons.rounded.RssFeed
 import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -63,18 +59,11 @@ import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
-import com.nod.vpn.data.model.ServerConfigEntity
-import com.nod.vpn.ui.qr.QrScannerDialog
-import com.nod.vpn.ui.qr.QrShareDialog
 import com.nod.vpn.ui.screens.AboutNodScreen
-import com.nod.vpn.ui.screens.ConnectionDetailsScreen
 import com.nod.vpn.ui.screens.ConnectionHistoryScreen
 import com.nod.vpn.ui.screens.DiagnosticsScreen
-import com.nod.vpn.ui.screens.EngineManagementScreen
 import com.nod.vpn.ui.screens.HomeScreen
-import com.nod.vpn.ui.screens.ServersScreen
 import com.nod.vpn.ui.screens.SettingsScreen
-import com.nod.vpn.ui.screens.SourcesScreen
 import com.nod.vpn.ui.theme.LocalReduceMotion
 import com.nod.vpn.ui.theme.NodTheme
 import com.nod.vpn.ui.viewmodel.NodViewModel
@@ -88,15 +77,11 @@ private enum class NodTab(
     val testTag: String
 ) {
     HOME(R.string.nav_home, Icons.Rounded.Home, Icons.Outlined.Home, "nav_home_tab"),
-    SERVERS(R.string.nav_servers, Icons.Rounded.Dns, Icons.Outlined.Dns, "nav_servers_tab"),
-    SOURCES(R.string.nav_sources, Icons.Rounded.RssFeed, Icons.Outlined.RssFeed, "nav_sources_tab"),
     SETTINGS(R.string.nav_settings, Icons.Rounded.Settings, Icons.Outlined.Settings, "nav_settings_tab")
 }
 
 private sealed interface SecondaryScreen {
     data object Diagnostics : SecondaryScreen
-    data object ConnectionDetails : SecondaryScreen
-    data object EngineManagement : SecondaryScreen
     data object ConnectionHistory : SecondaryScreen
     data object AboutNod : SecondaryScreen
 }
@@ -122,42 +107,26 @@ private fun NodAppRoot(viewModel: NodViewModel) {
     val snackbarHostState = remember { SnackbarHostState() }
 
     val settings by viewModel.settings.collectAsStateWithLifecycle()
-    val servers by viewModel.servers.collectAsStateWithLifecycle()
-    val catalogSummary by viewModel.catalogSummary.collectAsStateWithLifecycle()
     val countryOptions by viewModel.countryOptions.collectAsStateWithLifecycle()
-    val discoveryStatus by viewModel.discoveryStatus.collectAsStateWithLifecycle()
-    val sources by viewModel.subscriptions.collectAsStateWithLifecycle()
-    val operatorPrefs by viewModel.operatorPreferences.collectAsStateWithLifecycle()
-    val edgeResults by viewModel.edgeResults.collectAsStateWithLifecycle()
     val connectionHistory by viewModel.connectionHistory.collectAsStateWithLifecycle()
-    val engineRegistry by viewModel.engineRegistry.collectAsStateWithLifecycle()
     val vpnState by viewModel.vpnState.collectAsStateWithLifecycle()
     val currentOperator by viewModel.currentOperator.collectAsStateWithLifecycle()
-    val isTestingAll by viewModel.isTestingAll.collectAsStateWithLifecycle()
-    val isRefreshingSubs by viewModel.isRefreshingSubs.collectAsStateWithLifecycle()
-    val isRegisteringWarp by viewModel.isRegisteringWarp.collectAsStateWithLifecycle()
-    val warpAccount by viewModel.warpAccount.collectAsStateWithLifecycle()
-    val isScanningEdges by viewModel.isScanningEdges.collectAsStateWithLifecycle()
-    val edgeProgress by viewModel.edgeScanProgress.collectAsStateWithLifecycle()
+    val isRefreshingLocations by viewModel.isRefreshingSubs.collectAsStateWithLifecycle()
     val diagnosticProbes by viewModel.diagnosticProbes.collectAsStateWithLifecycle()
     val isProbingDiagnostics by viewModel.isProbingDiagnostics.collectAsStateWithLifecycle()
 
     var currentTab by remember { mutableStateOf(NodTab.HOME) }
     var secondaryScreen by remember { mutableStateOf<SecondaryScreen?>(null) }
-    var shareTarget by remember { mutableStateOf<ServerConfigEntity?>(null) }
-    var showQrScanner by remember { mutableStateOf(false) }
-    var pendingServerId by remember { mutableStateOf<Long?>(null) }
     var showSplash by remember { mutableStateOf(!reduceMotion) }
 
     val vpnPermissionLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.StartActivityForResult()
     ) { result ->
         if (result.resultCode == Activity.RESULT_OK) {
-            viewModel.startConnectAfterPermission(pendingServerId)
+            viewModel.startConnectAfterPermission(null)
         } else {
             viewModel.onVpnPermissionDenied()
         }
-        pendingServerId = null
     }
 
     val notificationPermissionLauncher = rememberLauncherForActivityResult(
@@ -166,7 +135,7 @@ private fun NodAppRoot(viewModel: NodViewModel) {
 
     LaunchedEffect(Unit) {
         if (!reduceMotion) {
-            delay(650L)
+            delay(550L)
             showSplash = false
         }
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
@@ -174,6 +143,8 @@ private fun NodAppRoot(viewModel: NodViewModel) {
             if (!granted) notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
         }
         viewModel.refreshNetworkSnapshot()
+        // Silently load available countries in the background on first launch (zero user clicks)
+        viewModel.silentRefreshLocationsIfEmpty()
         if (settings.autoConnectOnLaunch && viewModel.prepareVpnIntent() == null) {
             viewModel.startConnectAfterPermission(null)
         }
@@ -185,22 +156,13 @@ private fun NodAppRoot(viewModel: NodViewModel) {
         }
     }
 
-    val requestConnect: (Long?) -> Unit = { serverId ->
+    val requestConnect: () -> Unit = {
         val prepareIntent = viewModel.prepareVpnIntent()
         if (prepareIntent != null) {
-            pendingServerId = serverId
             vpnPermissionLauncher.launch(prepareIntent)
         } else {
-            viewModel.onConnectOrToggle(serverId)
+            viewModel.onConnectOrToggle(null)
         }
-    }
-
-    val activeServer = remember(servers, vpnState.activeServerId) {
-        vpnState.activeServerId?.let { id -> servers.firstOrNull { it.id == id } }
-    }
-    val preferredServer = remember(servers, operatorPrefs, currentOperator.key) {
-        val prefId = operatorPrefs.firstOrNull { it.operatorKey == currentOperator.key }?.serverId
-        prefId?.let { id -> servers.firstOrNull { it.id == id } }
     }
 
     Box(modifier = Modifier.fillMaxSize()) {
@@ -274,18 +236,6 @@ private fun NodAppRoot(viewModel: NodViewModel) {
                                 onCopyReport = { viewModel.copySanitizedDiagnosticReport() },
                                 onBack = { secondaryScreen = null }
                             )
-                            SecondaryScreen.ConnectionDetails -> ConnectionDetailsScreen(
-                                vpnState = vpnState,
-                                operator = currentOperator,
-                                onBack = { secondaryScreen = null }
-                            )
-                            SecondaryScreen.EngineManagement -> EngineManagementScreen(
-                                registry = engineRegistry,
-                                settings = settings,
-                                onToggleEngine = { viewModel.toggleEngineEnabled(it) },
-                                onMoveEngineUp = { viewModel.moveEngineUp(it) },
-                                onBack = { secondaryScreen = null }
-                            )
                             SecondaryScreen.ConnectionHistory -> ConnectionHistoryScreen(
                                 history = connectionHistory,
                                 onClearHistory = { viewModel.clearConnectionHistory() },
@@ -299,91 +249,29 @@ private fun NodAppRoot(viewModel: NodViewModel) {
                                 NodTab.HOME -> HomeScreen(
                                     vpnState = vpnState,
                                     operator = currentOperator,
-                                    serverCount = servers.size,
-                                    catalogSummary = catalogSummary,
-                                    discoveryStatus = discoveryStatus,
-                                    isRefreshingDiscovery = isRefreshingSubs,
+                                    isRefreshingLocations = isRefreshingLocations,
                                     selectedCountryCode = settings.selectedCountryCode,
                                     countryOptions = countryOptions,
-                                    activeServer = activeServer,
-                                    preferredServer = preferredServer,
-                                    hasWarpAccount = warpAccount != null,
-                                    onConnectClick = { requestConnect(null) },
+                                    onConnectClick = requestConnect,
                                     onSelectCountry = { code -> viewModel.selectCountry(code) },
-                                    onTriggerDiscovery = { viewModel.triggerDiscoveryNow() },
-                                    onOpenConnectionDetails = { secondaryScreen = SecondaryScreen.ConnectionDetails },
-                                    onImportClipboard = { viewModel.importFromClipboard() },
-                                    onOpenQrScanner = { showQrScanner = true },
-                                    onNavigateToSources = { currentTab = NodTab.SOURCES },
-                                    onShareServerQr = { shareTarget = it }
-                                )
-                                NodTab.SERVERS -> ServersScreen(
-                                    servers = servers,
-                                    activeServerId = vpnState.activeServerId,
-                                    isTestingAll = isTestingAll,
-                                    edgeResults = edgeResults,
-                                    isScanningEdges = isScanningEdges,
-                                    edgeProgress = edgeProgress,
-                                    onConnectServer = { requestConnect(it.id) },
-                                    onTogglePin = { viewModel.toggleServerPin(it) },
-                                    onToggleFavorite = { viewModel.toggleServerFavorite(it) },
-                                    onDeleteServer = { viewModel.deleteServer(it) },
-                                    onShareQr = { shareTarget = it },
-                                    onTestAll = { viewModel.testAllServers() },
-                                    onImportClipboard = { viewModel.importFromClipboard() },
-                                    onImportManual = { viewModel.importRawText(it) },
-                                    onOpenQrScanner = { showQrScanner = true },
-                                    onNavigateToSources = { currentTab = NodTab.SOURCES },
-                                    onExportBundle = { viewModel.exportPeerBundleToClipboard() },
-                                    onImportBundle = { viewModel.importPeerBundleFromClipboard() },
-                                    onStartEdgeScan = { ip, sni -> viewModel.startEdgeScan(ip, sni) },
-                                    onCancelEdgeScan = { viewModel.cancelEdgeScan() }
-                                )
-                                NodTab.SOURCES -> SourcesScreen(
-                                    sources = sources,
-                                    settings = settings,
-                                    capabilities = viewModel.coreCapabilities,
-                                    discoveryStatus = discoveryStatus,
-                                    warpAccount = warpAccount,
-                                    isRefreshing = isRefreshingSubs,
-                                    isRegisteringWarp = isRegisteringWarp,
-                                    onAddSource = { name, url, mirror -> viewModel.addSource(name, url, mirror) },
-                                    onToggleSource = { id, en -> viewModel.setSourceEnabled(id, en) },
-                                    onRefreshSource = { viewModel.refreshSource(it) },
-                                    onRefreshAll = { viewModel.refreshAllSources() },
-                                    onDeleteSource = { id, del -> viewModel.deleteSource(id, del) },
-                                    onRegisterWarp = { viewModel.registerWarpAccount() },
-                                    onClearWarp = { viewModel.clearWarpAccount() },
-                                    onSavePsiphonOverrides = { ip, sni -> viewModel.updatePsiphonOverrides(ip, sni) },
-                                    onSaveTorBridges = { viewModel.updateTorBridges(it) },
-                                    onSaveWorkerEndpoint = { viewModel.updateWorkerEndpoint(it) }
+                                    onRefreshLocations = { viewModel.triggerDiscoveryNow() }
                                 )
                                 NodTab.SETTINGS -> SettingsScreen(
                                     settings = settings,
                                     capabilities = viewModel.coreCapabilities,
                                     loadInstalledApps = { viewModel.loadInstalledUserApps() },
                                     onThemeModeChange = { viewModel.setThemeMode(it) },
-                                    onLanguageChange = { viewModel.setLanguage(it) },
                                     onRoutingProfileChange = { viewModel.setRoutingProfile(it) },
                                     onAutoConnectChange = { viewModel.setAutoConnectOnLaunch(it) },
-                                    onAutoServerSelectionChange = { viewModel.setAutoServerSelection(it) },
-                                    onAutoEngineSelectionChange = { viewModel.setAutoEngineSelection(it) },
-                                    onAutoSourceRefreshChange = { viewModel.setAutoSourceRefresh(it) },
-                                    onBatteryAwareChange = { viewModel.setBatteryAwareMode(it) },
-                                    onDataSaverChange = { viewModel.setDataSaver(it) },
-                                    onBackgroundSearchChange = { viewModel.setBackgroundSearch(it) },
                                     onAutoReconnectChange = { viewModel.setAutoReconnect(it) },
+                                    onDataSaverChange = { viewModel.setDataSaver(it) },
                                     onKillSwitchHintChange = { viewModel.setKillSwitchHint(it) },
                                     onConnectionTimeoutChange = { viewModel.setConnectionTimeout(it) },
                                     onDnsServersChange = { p, s -> viewModel.setDnsServers(p, s) },
                                     onToggleExcludedPackage = { viewModel.toggleExcludedPackage(it) },
-                                    onUpdateDnsTunnel = { en, d, r -> viewModel.updateDnsTunnelSettings(en, d, r) },
-                                    onUpdateMirrors = { viewModel.updateCustomMirrors(it) },
-                                    onOpenEngineManagement = { secondaryScreen = SecondaryScreen.EngineManagement },
                                     onOpenDiagnostics = { secondaryScreen = SecondaryScreen.Diagnostics },
                                     onOpenHistory = { secondaryScreen = SecondaryScreen.ConnectionHistory },
                                     onOpenAbout = { secondaryScreen = SecondaryScreen.AboutNod },
-                                    onClearOperatorMemory = { viewModel.clearAllOperatorMemory() },
                                     onClearAllData = { viewModel.clearAllData() }
                                 )
                             }
@@ -422,22 +310,5 @@ private fun NodAppRoot(viewModel: NodViewModel) {
                 }
             }
         }
-    }
-
-    shareTarget?.let { target ->
-        QrShareDialog(
-            server = target,
-            onDismiss = { shareTarget = null }
-        )
-    }
-
-    if (showQrScanner) {
-        QrScannerDialog(
-            onCodeScanned = { scanned ->
-                showQrScanner = false
-                viewModel.importRawText(scanned)
-            },
-            onDismiss = { showQrScanner = false }
-        )
     }
 }
