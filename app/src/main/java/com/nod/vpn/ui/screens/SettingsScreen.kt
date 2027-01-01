@@ -137,7 +137,7 @@ fun SettingsScreen(
                         FilterChip(
                             selected = settings.routingProfile == profile,
                             onClick = { onRoutingProfileChange(profile) },
-                            label = { Text(profile.labelFa) }
+                            label = { Text(when (profile) { RoutingProfile.IRAN_DIRECT -> "ایران مستقیم"; RoutingProfile.STEALTH -> "مخفی‌کار"; RoutingProfile.SURVIVAL -> "بقا" }) }
                         )
                     }
                 }
@@ -155,7 +155,7 @@ fun SettingsScreen(
                     ) {
                         Column(modifier = Modifier.weight(1f)) {
                             Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
-                                Text(engineId.labelFa, style = MaterialTheme.typography.bodyLarge)
+                                Text(engineId.displayName, style = MaterialTheme.typography.bodyLarge)
                                 if (!cap.availableInBuild) {
                                     TagChip("ناموجود در بیلد", scheme.error)
                                 }
@@ -180,7 +180,7 @@ fun SettingsScreen(
             SectionCard("رفتار اتصال") {
                 ToggleRow("جستجوی مسیر سریع‌تر در پس‌زمینه", settings.backgroundFasterSearch, onBackgroundSearchChange)
                 ToggleRow("اتصال مجدد هنگام تغییر شبکه", settings.autoReconnectOnNetworkSwitch, onAutoReconnectChange)
-                ToggleRow("حالت صرفه‌جویی باتری و داده", settings.dataSaver, onDataSaverChange)
+                ToggleRow("حالت صرفه‌جویی باتری و داده", settings.dataSaverEnabled, onDataSaverChange)
                 ToggleRow("یادآوری Kill Switch اندروید", settings.killSwitchEnabled, onKillSwitchHintChange)
                 OutlinedButton(
                     onClick = {
@@ -207,7 +207,7 @@ fun SettingsScreen(
 
         // Custom GitHub Mirrors (Phase 8)
         item {
-            var mirrorText by remember(settings.customMirrors) { mutableStateOf(settings.customMirrors.joinToString("\n")) }
+            var mirrorText by remember(settings.userMirrors) { mutableStateOf(settings.userMirrors.joinToString("\n")) }
             SectionCard("آینه‌های سفارشی GitHub (اختیاری)") {
                 OutlinedTextField(
                     value = mirrorText,
@@ -228,20 +228,20 @@ fun SettingsScreen(
 
         // Opt-in DNS Tunnel (Phase 10)
         item {
-            var domain by remember(settings.dnsTunnelDomain) { mutableStateOf(settings.dnsTunnelDomain) }
-            var resolver by remember(settings.dnsTunnelResolver) { mutableStateOf(settings.dnsTunnelResolver) }
+            var domain by remember(settings.dnsttDomain) { mutableStateOf(settings.dnsttDomain) }
+            var resolver by remember(settings.dnsttResolver) { mutableStateOf(settings.dnsttResolver) }
             SectionCard("حالت اضطراری تونل DNS (پیش‌فرض خاموش)") {
                 Text(
                     text = "فقط برای شرایط نزدیک به قطع کامل و سرعت بسیار پایین (متنی). نیازمند باینری libdnstt.so و دامنه/ریزولور اختصاصی است.",
                     style = MaterialTheme.typography.bodyMedium,
                     color = scheme.onSurfaceVariant
                 )
-                ToggleRow("فعال‌سازی دستی Opt-In", settings.enableDnsTunnelOptIn) {
+                ToggleRow("فعال‌سازی دستی Opt-In", settings.dnsttOptInEnabled) {
                     onUpdateDnsTunnel(it, domain, resolver)
                 }
                 OutlinedTextField(value = domain, onValueChange = { domain = it }, label = { Text("دامنه تونل") }, singleLine = true, modifier = Modifier.fillMaxWidth())
                 OutlinedTextField(value = resolver, onValueChange = { resolver = it }, label = { Text("ریزولور") }, singleLine = true, modifier = Modifier.fillMaxWidth())
-                OutlinedButton(onClick = { onUpdateDnsTunnel(settings.enableDnsTunnelOptIn, domain, resolver) }) {
+                OutlinedButton(onClick = { onUpdateDnsTunnel(settings.dnsttOptInEnabled, domain, resolver) }) {
                     Text("ذخیره تنظیمات DNS")
                 }
             }
