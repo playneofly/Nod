@@ -18,9 +18,8 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.launch
 
 class AppContainer(application: Application) {
-    val encryptedStore: EncryptedLocalStore = EncryptedLocalStore()
-    val settingsStore: NodSettingsStore = NodSettingsStore(application, encryptedStore)
-    val sourceManager: SourceManager = SourceManager(application, encryptedStore)
+    val settingsStore: NodSettingsStore = NodSettingsStore(application)
+    val sourceManager: SourceManager = SourceManager(application, EncryptedLocalStore)
     val database: NodDatabase = NodDatabase.getInstance(application)
     val repository: NodRepository = NodRepository(database, sourceManager)
     val edgeHunter: EdgeHunter = EdgeHunter(application)
