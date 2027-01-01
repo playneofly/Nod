@@ -2,6 +2,7 @@ package com.nod.vpn.vpn
 
 import android.content.Context
 import com.nod.vpn.data.model.ServerConfigEntity
+import com.nod.vpn.data.xray.XrayBuildOptions
 import com.nod.vpn.data.xray.XrayConfigBuilder
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
@@ -45,11 +46,23 @@ class XrayCoreBridge(private val context: Context) {
         return Libv2ray.newCoreController(handler)
     }
 
-    suspend fun measureConfigDelay(config: ServerConfigEntity): Long = withContext(Dispatchers.IO) {
+    suspend fun measureConfigDelay(
+        config: ServerConfigEntity,
+        options: XrayBuildOptions = XrayBuildOptions()
+    ): Long = withContext(Dispatchers.IO) {
+        if (!config.isUsable) return@withContext -1L
         ensureInitialized()
         runCatching {
-            val json = XrayConfigBuilder.buildFullConfig(config)
+            val json = XrayConfigBuilder.buildFullConfig(config, options)
             val delay = Libv2ray.measureOutboundDelay(json, XrayConfigBuilder.DELAY_TEST_URL)
+            if (delay > 0L) delay else -1L
+        }.getOrDefault(-1L)
+    }
+
+    suspend fun measureRawConfigDelay(configJson: String): Long = withContext(Dispatchers.IO) {
+        ensureInitialized()
+        runCatching {
+            val delay = Libv2ray.measureOutboundDelay(configJson, XrayConfigBuilder.DELAY_TEST_URL)
             if (delay > 0L) delay else -1L
         }.getOrDefault(-1L)
     }

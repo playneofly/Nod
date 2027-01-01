@@ -11,5 +11,8 @@
 *.apk
 *.aab
 debug.keystore
+*.jks
+*.keystore
+*.b64
 app/libs/*.aar
 !app/libs/.gitkeep

@@ -1,14 +1,13 @@
 package com.nod.vpn
 
 import com.nod.vpn.data.model.Protocol
+import com.nod.vpn.data.model.ServerConfigEntity
 import com.nod.vpn.data.parser.ConfigParser
 import com.nod.vpn.data.xray.XrayConfigBuilder
-import kotlinx.serialization.json.Json
-import kotlinx.serialization.json.jsonArray
-import kotlinx.serialization.json.jsonObject
-import kotlinx.serialization.json.jsonPrimitive
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.util.Base64
@@ -16,50 +15,79 @@ import java.util.Base64
 class ConfigParserTest {
 
     @Test
-    fun parseVlessRealityAndBuildXrayJson() {
-        val uri = "vless://11111111-1111-1111-1111-111111111111@example.com:443?encryption=none&security=reality&sni=www.cloudflare.com&fp=chrome&pbk=abc123&sid=01ab&type=tcp&flow=xtls-rprx-vision#Germany%20Node"
-        val parsed = ConfigParser.parseSingle(uri)
-        assertNotNull(parsed)
-        assertEquals(Protocol.VLESS, parsed!!.protocolEnum)
-        assertEquals("example.com", parsed.address)
-        assertEquals(443, parsed.port)
-        assertEquals("Germany Node", parsed.name)
+    fun parsesVlessRealityAndRejectsInsecureTls() {
+        val valid = "vless://11111111-1111-1111-1111-111111111111@edge.example.com:443?encryption=none&security=reality&sni=www.cloudflare.com&pbk=abc&sid=01&type=tcp&flow=xtls-rprx-vision#Reality1"
+        val entity = ConfigParser.parseSingle(valid)
+        assertNotNull(entity)
+        assertEquals(Protocol.VLESS, entity!!.protocolEnum)
+        assertEquals("edge.example.com", entity.address)
+        assertEquals(443, entity.port)
+        assertEquals("reality", entity.security)
+        assertTrue(entity.isUsable)
 
-        val jsonText = XrayConfigBuilder.buildFullConfig(parsed)
-        val root = Json.parseToJsonElement(jsonText).jsonObject
-        val outbounds = root["outbounds"]!!.jsonArray
-        val proxy = outbounds[0].jsonObject
-        assertEquals("vless", proxy["protocol"]!!.jsonPrimitive.content)
-        assertEquals("reality", proxy["streamSettings"]!!.jsonObject["security"]!!.jsonPrimitive.content)
+        val insecure = "vless://11111111-1111-1111-1111-111111111111@edge.example.com:443?security=tls&allowInsecure=1#Unsafe"
+        val stats = ConfigParser.parseBatchWithStats(insecure)
+        assertTrue(stats.configs.isEmpty())
+        assertEquals(1, stats.rejectedInsecureTls)
     }
 
     @Test
-    fun parseVmessBase64Uri() {
-        val payload = """{"v":"2","ps":"NL VMess","add":"nl.example.org","port":"8443","id":"22222222-2222-2222-2222-222222222222","aid":"0","net":"ws","host":"cdn.example.org","path":"/ws","tls":"tls"}"""
-        val b64 = Base64.getEncoder().encodeToString(payload.toByteArray(Charsets.UTF_8))
-        val parsed = ConfigParser.parseSingle("vmess://$b64")
+    fun parsesVmessAndRejectsAllowInsecure() {
+        val jsonOk = """{"v":"2","ps":"VM1","add":"v.example.com","port":"443","id":"uuid-1","aid":"0","net":"ws","tls":"tls","sni":"v.example.com","path":"/ws"}"""
+        val uriOk = "vmess://" + Base64.getEncoder().encodeToString(jsonOk.toByteArray(Charsets.UTF_8))
+        val parsed = ConfigParser.parseSingle(uriOk)
         assertNotNull(parsed)
         assertEquals(Protocol.VMESS, parsed!!.protocolEnum)
-        assertEquals("NL VMess", parsed.name)
-        assertEquals(8443, parsed.port)
+        assertEquals("ws", parsed.transport)
 
-        val jsonText = XrayConfigBuilder.buildFullConfig(parsed)
-        assertTrue(jsonText.contains("\"protocol\":\"vmess\""))
-        assertTrue(jsonText.contains("\"network\":\"ws\""))
+        val jsonBad = """{"v":"2","ps":"Bad","add":"v.example.com","port":"443","id":"uuid-1","tls":"tls","allowInsecure":true}"""
+        val uriBad = "vmess://" + Base64.getEncoder().encodeToString(jsonBad.toByteArray(Charsets.UTF_8))
+        assertNull(ConfigParser.parseSingle(uriBad))
     }
 
     @Test
-    fun parseTrojanAndShadowsocksBatch() {
-        val ssCreds = Base64.getEncoder().encodeToString("aes-256-gcm:secretpass".toByteArray(Charsets.UTF_8))
-        val batch = """
-            trojan://mypassword@tr.example.com:443?sni=tr.example.com#Trojan%20One
-            ss://$ssCreds@ss.example.com:8388#SS%20One
-        """.trimIndent()
-        val parsed = ConfigParser.parseBatch(batch)
-        assertEquals(2, parsed.size)
-        assertEquals(Protocol.TROJAN, parsed[0].protocolEnum)
-        assertEquals(Protocol.SHADOWSOCKS, parsed[1].protocolEnum)
-        assertTrue(XrayConfigBuilder.buildFullConfig(parsed[0]).contains("\"protocol\":\"trojan\""))
-        assertTrue(XrayConfigBuilder.buildFullConfig(parsed[1]).contains("\"protocol\":\"shadowsocks\""))
+    fun parsesSocks5HttpAndFlagsHysteria2AsUnsupported() {
+        val socks = ConfigParser.parseSingle("socks5://user:pass@1.2.3.4:1080#MySocks")
+        assertNotNull(socks)
+        assertEquals(Protocol.SOCKS5, socks!!.protocolEnum)
+        assertTrue(socks.isUsable)
+
+        val http = ConfigParser.parseSingle("http://1.2.3.4:8080#MyHttp")
+        assertNotNull(http)
+        assertEquals(Protocol.HTTP, http!!.protocolEnum)
+
+        val hy2 = ConfigParser.parseSingle("hysteria2://secret@h.example.com:443?sni=h.example.com#Hy2")
+        assertNotNull(hy2)
+        assertEquals(Protocol.HYSTERIA2, hy2!!.protocolEnum)
+        assertFalse(hy2.isUsable)
+        assertEquals(ConfigParser.UNSUPPORTED_BY_CORE, hy2.unsupportedReason)
+    }
+
+    @Test
+    fun deduplicatesCanonicalKeysAndCapsPoolSize() {
+        val line1 = "trojan://pass1@host.example.com:443?sni=host.example.com#A"
+        val line2 = "trojan://pass2@host.example.com:443?sni=host.example.com#B"
+        val line3 = "ss://YWVzLTEyOC1nY206cGFzcw==@2.2.2.2:8388#C"
+        val batch = ConfigParser.parseBatch("$line1\n$line2\n$line3", maxPoolSize = 5)
+        assertEquals(2, batch.size)
+
+        val capped = ConfigParser.parseBatch(
+            (1..20).joinToString("\n") { "ss://YWVzLTEyOC1nY206cGFzcw==@2.2.2.$it:8388#S$it" },
+            maxPoolSize = 5
+        )
+        assertEquals(5, capped.size)
+    }
+
+    @Test(expected = IllegalArgumentException::class)
+    fun chainBuilderDetectsLoop() {
+        val srv = ServerConfigEntity(
+            id = 1L,
+            name = "Hop",
+            protocol = Protocol.SOCKS5.name,
+            address = "1.1.1.1",
+            port = 1080,
+            rawUri = "socks5://1.1.1.1:1080#Hop"
+        )
+        XrayConfigBuilder.buildChainedConfig(listOf(srv, srv))
     }
 }

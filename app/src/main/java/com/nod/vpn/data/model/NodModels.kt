@@ -6,15 +6,28 @@ import androidx.room.PrimaryKey
 import kotlinx.serialization.Serializable
 
 @Serializable
-enum class Protocol(val label: String, val scheme: String) {
-    VLESS("VLESS", "vless"),
-    VMESS("VMess", "vmess"),
-    TROJAN("Trojan", "trojan"),
-    SHADOWSOCKS("SS", "ss");
+enum class Protocol(val label: String, val scheme: String, val supportedByXrayCore: Boolean = true) {
+    VLESS("VLESS", "vless", true),
+    VMESS("VMess", "vmess", true),
+    TROJAN("Trojan", "trojan", true),
+    SHADOWSOCKS("SS", "ss", true),
+    SOCKS5("SOCKS5", "socks5", true),
+    HTTP("HTTP", "http", true),
+    WIREGUARD("WireGuard", "wireguard", true),
+    HYSTERIA2("Hysteria2", "hysteria2", false);
 
     companion object {
-        fun fromScheme(scheme: String): Protocol? =
-            entries.firstOrNull { it.scheme.equals(scheme, ignoreCase = true) }
+        fun fromScheme(scheme: String): Protocol? = when (scheme.lowercase()) {
+            "vless" -> VLESS
+            "vmess" -> VMESS
+            "trojan" -> TROJAN
+            "ss" -> SHADOWSOCKS
+            "socks", "socks5" -> SOCKS5
+            "http", "https" -> HTTP
+            "wireguard", "wg" -> WIREGUARD
+            "hysteria2", "hy2" -> HYSTERIA2
+            else -> null
+        }
     }
 }
 
@@ -35,10 +48,23 @@ data class ServerConfigEntity(
     val subscriptionId: Long? = null,
     val lastDelayMs: Long? = null,
     val lastTestedAt: Long? = null,
-    val createdAt: Long = System.currentTimeMillis()
+    val createdAt: Long = System.currentTimeMillis(),
+    val successCount: Int = 0,
+    val failCount: Int = 0,
+    val isPinned: Boolean = false,
+    val unsupportedReason: String? = null,
+    val sourceId: String? = null,
+    val transport: String = "tcp",
+    val security: String = "none",
+    val sni: String = "",
+    val path: String = "",
+    val chainTag: String? = null
 ) {
     val protocolEnum: Protocol
         get() = Protocol.entries.firstOrNull { it.name == protocol } ?: Protocol.VLESS
+
+    val isUsable: Boolean
+        get() = unsupportedReason.isNullOrBlank()
 }
 
 @Entity(
@@ -49,9 +75,17 @@ data class SubscriptionEntity(
     @PrimaryKey(autoGenerate = true) val id: Long = 0,
     val name: String,
     val url: String,
+    val mirrorGroup: String = "",
+    val enabled: Boolean = true,
+    val isUserAdded: Boolean = true,
     val serverCount: Int = 0,
+    val etag: String? = null,
+    val lastModified: String? = null,
+    val cacheKey: String? = null,
+    val lastSuccessAt: Long? = null,
     val lastUpdatedAt: Long? = null,
     val lastError: String? = null,
+    val failureCount: Int = 0,
     val createdAt: Long = System.currentTimeMillis()
 )
 
@@ -63,6 +97,36 @@ data class OperatorPreferenceEntity(
     val serverName: String,
     val lastWorkedDelayMs: Long? = null,
     val updatedAt: Long = System.currentTimeMillis()
+)
+
+@Entity(
+    tableName = "network_path_memory",
+    primaryKeys = ["operatorKey", "tupleKey"]
+)
+data class NetworkPathMemoryEntity(
+    val operatorKey: String,
+    val tupleKey: String,
+    val engineId: String,
+    val serverId: Long? = null,
+    val displayName: String,
+    val delayMs: Long? = null,
+    val successCount: Int = 0,
+    val failCount: Int = 0,
+    val lastSuccessAt: Long = 0L
+)
+
+@Entity(
+    tableName = "edge_scan_results",
+    primaryKeys = ["ip", "port", "operatorKey"]
+)
+data class EdgeScanResultEntity(
+    val ip: String,
+    val port: Int,
+    val operatorKey: String,
+    val handshakeMs: Long,
+    val h2Reachable: Boolean,
+    val sni: String,
+    val scannedAt: Long = System.currentTimeMillis()
 )
 
 data class OperatorInfo(
@@ -80,15 +144,32 @@ enum class VpnPhase {
     ERROR
 }
 
+@Serializable
+data class SpeedSample(
+    val rxBytesPerSec: Long,
+    val txBytesPerSec: Long
+)
+
 data class VpnRuntimeState(
     val phase: VpnPhase = VpnPhase.DISCONNECTED,
+    val statusText: String = "",
     val activeServerId: Long? = null,
     val activeServerName: String? = null,
     val activeProtocol: Protocol? = null,
+    val activeEngineId: String? = null,
+    val activePathTag: String? = null,
     val activeDelayMs: Long? = null,
+    val connectedAtEpochMs: Long? = null,
+    val rxBytesPerSec: Long = 0L,
+    val txBytesPerSec: Long = 0L,
+    val speedHistory: List<Long> = emptyList(),
     val testedCount: Int = 0,
     val totalToTest: Int = 0,
     val failoverCount: Int = 0,
+    val torBootstrapPercent: Int = 0,
     val errorMessage: String? = null,
-    val coreVersion: String? = null
+    val coreVersion: String? = null,
+    val operatorDisplayName: String = "",
+    val pathsTimeline: List<com.nod.vpn.core.engine.PathTimelineEntry> = emptyList(),
+    val matrixTelemetry: com.nod.vpn.core.engine.MatrixTelemetry = com.nod.vpn.core.engine.MatrixTelemetry()
 )

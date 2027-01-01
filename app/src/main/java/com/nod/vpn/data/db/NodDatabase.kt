@@ -9,6 +9,10 @@ import androidx.room.Query
 import androidx.room.Room
 import androidx.room.RoomDatabase
 import androidx.room.Update
+import androidx.room.migration.Migration
+import androidx.sqlite.db.SupportSQLiteDatabase
+import com.nod.vpn.data.model.EdgeScanResultEntity
+import com.nod.vpn.data.model.NetworkPathMemoryEntity
 import com.nod.vpn.data.model.OperatorPreferenceEntity
 import com.nod.vpn.data.model.ServerConfigEntity
 import com.nod.vpn.data.model.SubscriptionEntity
@@ -16,10 +20,16 @@ import kotlinx.coroutines.flow.Flow
 
 @Dao
 interface ServerConfigDao {
-    @Query("SELECT * FROM server_configs ORDER BY CASE WHEN lastDelayMs IS NOT NULL AND lastDelayMs >= 0 THEN 0 ELSE 1 END, lastDelayMs ASC, createdAt DESC")
+    @Query(
+        "SELECT * FROM server_configs " +
+            "ORDER BY isPinned DESC, " +
+            "CASE WHEN unsupportedReason IS NULL OR unsupportedReason = '' THEN 0 ELSE 1 END, " +
+            "CASE WHEN lastDelayMs IS NOT NULL AND lastDelayMs > 0 THEN 0 ELSE 1 END, " +
+            "lastDelayMs ASC, successCount DESC, createdAt DESC"
+    )
     fun observeAll(): Flow<List<ServerConfigEntity>>
 
-    @Query("SELECT * FROM server_configs ORDER BY createdAt DESC")
+    @Query("SELECT * FROM server_configs ORDER BY isPinned DESC, successCount DESC, createdAt DESC")
     suspend fun getAll(): List<ServerConfigEntity>
 
     @Query("SELECT * FROM server_configs WHERE id = :id LIMIT 1")
@@ -34,10 +44,19 @@ interface ServerConfigDao {
     @Query("UPDATE server_configs SET lastDelayMs = :delayMs, lastTestedAt = :testedAt WHERE id = :id")
     suspend fun updateDelay(id: Long, delayMs: Long, testedAt: Long = System.currentTimeMillis())
 
+    @Query("UPDATE server_configs SET successCount = successCount + 1, lastDelayMs = :delayMs, lastTestedAt = :testedAt WHERE id = :id")
+    suspend fun recordSuccess(id: Long, delayMs: Long, testedAt: Long = System.currentTimeMillis())
+
+    @Query("UPDATE server_configs SET failCount = failCount + 1, lastDelayMs = -1, lastTestedAt = :testedAt WHERE id = :id")
+    suspend fun recordFailure(id: Long, testedAt: Long = System.currentTimeMillis())
+
+    @Query("UPDATE server_configs SET isPinned = :pinned WHERE id = :id")
+    suspend fun setPinned(id: Long, pinned: Boolean)
+
     @Query("DELETE FROM server_configs WHERE id = :id")
     suspend fun deleteById(id: Long)
 
-    @Query("DELETE FROM server_configs WHERE subscriptionId = :subscriptionId")
+    @Query("DELETE FROM server_configs WHERE subscriptionId = :subscriptionId AND isPinned = 0")
     suspend fun deleteBySubscriptionId(subscriptionId: Long)
 
     @Query("UPDATE server_configs SET subscriptionId = NULL WHERE subscriptionId = :subscriptionId")
@@ -45,27 +64,45 @@ interface ServerConfigDao {
 
     @Query("SELECT COUNT(*) FROM server_configs WHERE subscriptionId = :subscriptionId")
     suspend fun countBySubscriptionId(subscriptionId: Long): Int
+
+    @Query("DELETE FROM server_configs")
+    suspend fun clearAll()
 }
 
 @Dao
 interface SubscriptionDao {
-    @Query("SELECT * FROM subscriptions ORDER BY createdAt DESC")
+    @Query("SELECT * FROM subscriptions ORDER BY enabled DESC, isUserAdded DESC, createdAt ASC")
     fun observeAll(): Flow<List<SubscriptionEntity>>
 
-    @Query("SELECT * FROM subscriptions ORDER BY createdAt DESC")
+    @Query("SELECT * FROM subscriptions ORDER BY enabled DESC, createdAt ASC")
     suspend fun getAll(): List<SubscriptionEntity>
+
+    @Query("SELECT * FROM subscriptions WHERE enabled = 1 ORDER BY createdAt ASC")
+    suspend fun getEnabled(): List<SubscriptionEntity>
 
     @Query("SELECT * FROM subscriptions WHERE id = :id LIMIT 1")
     suspend fun getById(id: Long): SubscriptionEntity?
 
+    @Query("SELECT * FROM subscriptions WHERE url = :url LIMIT 1")
+    suspend fun getByUrl(url: String): SubscriptionEntity?
+
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun upsert(subscription: SubscriptionEntity): Long
+
+    @Insert(onConflict = OnConflictStrategy.IGNORE)
+    suspend fun insertAllIgnore(subscriptions: List<SubscriptionEntity>): List<Long>
 
     @Update
     suspend fun update(subscription: SubscriptionEntity)
 
+    @Query("UPDATE subscriptions SET enabled = :enabled WHERE id = :id")
+    suspend fun setEnabled(id: Long, enabled: Boolean)
+
     @Query("DELETE FROM subscriptions WHERE id = :id")
     suspend fun deleteById(id: Long)
+
+    @Query("DELETE FROM subscriptions")
+    suspend fun clearAll()
 }
 
 @Dao
@@ -89,21 +126,120 @@ interface OperatorPreferenceDao {
     suspend fun clearAll()
 }
 
+@Dao
+interface NetworkPathMemoryDao {
+    @Query("SELECT * FROM network_path_memory WHERE operatorKey = :operatorKey ORDER BY lastSuccessAt DESC, successCount DESC, delayMs ASC LIMIT 20")
+    suspend fun getTopForOperator(operatorKey: String): List<NetworkPathMemoryEntity>
+
+    @Query("SELECT * FROM network_path_memory ORDER BY lastSuccessAt DESC LIMIT 50")
+    fun observeAll(): Flow<List<NetworkPathMemoryEntity>>
+
+    @Query("SELECT * FROM network_path_memory WHERE operatorKey = :operatorKey AND tupleKey = :tupleKey LIMIT 1")
+    suspend fun getEntry(operatorKey: String, tupleKey: String): NetworkPathMemoryEntity?
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsert(entry: NetworkPathMemoryEntity)
+
+    @Query("DELETE FROM network_path_memory WHERE operatorKey = :operatorKey")
+    suspend fun deleteForOperator(operatorKey: String)
+
+    @Query("DELETE FROM network_path_memory")
+    suspend fun clearAll()
+}
+
+@Dao
+interface EdgeScanDao {
+    @Query("SELECT * FROM edge_scan_results WHERE operatorKey = :operatorKey ORDER BY h2Reachable DESC, handshakeMs ASC LIMIT 40")
+    suspend fun getBestForOperator(operatorKey: String): List<EdgeScanResultEntity>
+
+    @Query("SELECT * FROM edge_scan_results ORDER BY h2Reachable DESC, handshakeMs ASC LIMIT 60")
+    fun observeAll(): Flow<List<EdgeScanResultEntity>>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertAll(results: List<EdgeScanResultEntity>)
+
+    @Query("DELETE FROM edge_scan_results WHERE operatorKey = :operatorKey")
+    suspend fun deleteForOperator(operatorKey: String)
+
+    @Query("DELETE FROM edge_scan_results")
+    suspend fun clearAll()
+}
+
 @Database(
     entities = [
         ServerConfigEntity::class,
         SubscriptionEntity::class,
-        OperatorPreferenceEntity::class
+        OperatorPreferenceEntity::class,
+        NetworkPathMemoryEntity::class,
+        EdgeScanResultEntity::class
     ],
-    version = 1,
+    version = 2,
     exportSchema = false
 )
 abstract class NodDatabase : RoomDatabase() {
     abstract fun serverConfigDao(): ServerConfigDao
     abstract fun subscriptionDao(): SubscriptionDao
     abstract fun operatorPreferenceDao(): OperatorPreferenceDao
+    abstract fun networkPathMemoryDao(): NetworkPathMemoryDao
+    abstract fun edgeScanDao(): EdgeScanDao
 
     companion object {
+        val MIGRATION_1_2 = object : Migration(1, 2) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE server_configs ADD COLUMN successCount INTEGER NOT NULL DEFAULT 0")
+                db.execSQL("ALTER TABLE server_configs ADD COLUMN failCount INTEGER NOT NULL DEFAULT 0")
+                db.execSQL("ALTER TABLE server_configs ADD COLUMN isPinned INTEGER NOT NULL DEFAULT 0")
+                db.execSQL("ALTER TABLE server_configs ADD COLUMN unsupportedReason TEXT")
+                db.execSQL("ALTER TABLE server_configs ADD COLUMN sourceId TEXT")
+                db.execSQL("ALTER TABLE server_configs ADD COLUMN transport TEXT NOT NULL DEFAULT 'tcp'")
+                db.execSQL("ALTER TABLE server_configs ADD COLUMN security TEXT NOT NULL DEFAULT 'none'")
+                db.execSQL("ALTER TABLE server_configs ADD COLUMN sni TEXT NOT NULL DEFAULT ''")
+                db.execSQL("ALTER TABLE server_configs ADD COLUMN path TEXT NOT NULL DEFAULT ''")
+                db.execSQL("ALTER TABLE server_configs ADD COLUMN chainTag TEXT")
+
+                db.execSQL("ALTER TABLE subscriptions ADD COLUMN mirrorGroup TEXT NOT NULL DEFAULT ''")
+                db.execSQL("ALTER TABLE subscriptions ADD COLUMN enabled INTEGER NOT NULL DEFAULT 1")
+                db.execSQL("ALTER TABLE subscriptions ADD COLUMN isUserAdded INTEGER NOT NULL DEFAULT 1")
+                db.execSQL("ALTER TABLE subscriptions ADD COLUMN etag TEXT")
+                db.execSQL("ALTER TABLE subscriptions ADD COLUMN lastModified TEXT")
+                db.execSQL("ALTER TABLE subscriptions ADD COLUMN cacheKey TEXT")
+                db.execSQL("ALTER TABLE subscriptions ADD COLUMN lastSuccessAt INTEGER")
+                db.execSQL("ALTER TABLE subscriptions ADD COLUMN failureCount INTEGER NOT NULL DEFAULT 0")
+
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS network_path_memory (
+                        operatorKey TEXT NOT NULL,
+                        tupleKey TEXT NOT NULL,
+                        engineId TEXT NOT NULL,
+                        serverId INTEGER,
+                        displayName TEXT NOT NULL,
+                        delayMs INTEGER,
+                        successCount INTEGER NOT NULL DEFAULT 0,
+                        failCount INTEGER NOT NULL DEFAULT 0,
+                        lastSuccessAt INTEGER NOT NULL DEFAULT 0,
+                        PRIMARY KEY(operatorKey, tupleKey)
+                    )
+                    """.trimIndent()
+                )
+
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS edge_scan_results (
+                        ip TEXT NOT NULL,
+                        port INTEGER NOT NULL,
+                        operatorKey TEXT NOT NULL,
+                        handshakeMs INTEGER NOT NULL,
+                        h2Reachable INTEGER NOT NULL,
+                        sni TEXT NOT NULL,
+                        scannedAt INTEGER NOT NULL DEFAULT 0,
+                        PRIMARY KEY(ip, port, operatorKey)
+                    )
+                    """.trimIndent()
+                )
+            }
+        }
+
         @Volatile
         private var instance: NodDatabase? = null
 
@@ -113,7 +249,10 @@ abstract class NodDatabase : RoomDatabase() {
                     context.applicationContext,
                     NodDatabase::class.java,
                     "nod_local.db"
-                ).build().also { instance = it }
+                )
+                    .addMigrations(MIGRATION_1_2)
+                    .build()
+                    .also { instance = it }
             }
     }
 }

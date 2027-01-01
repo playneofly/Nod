@@ -1,0 +1,22 @@
+{
+  "snis": [
+    "www.cloudflare.com",
+    "speed.cloudflare.com",
+    "developers.cloudflare.com",
+    "one.one.one.one",
+    "www.gstatic.com",
+    "cdnjs.cloudflare.com"
+  ],
+  "fingerprints": [
+    "chrome",
+    "firefox",
+    "safari",
+    "randomized"
+  ],
+  "fragmentProfiles": [
+    { "id": "off", "packets": "none", "length": "0", "interval": "0" },
+    { "id": "tlshello-light", "packets": "tlshello", "length": "50-100", "interval": "10-20" },
+    { "id": "tlshello-tight", "packets": "tlshello", "length": "10-20", "interval": "10-20" },
+    { "id": "tcp-split", "packets": "1-3", "length": "100-200", "interval": "10-20" }
+  ]
+}

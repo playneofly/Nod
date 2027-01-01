@@ -17,4 +17,6 @@
 - `app/libs/libv2ray.aar`
 - `app/libs/hev-socks5-tunnel.aar`
 
-برای ساخت خودکار APK، ورک‌فلوی GitHub Actions در مسیر `.github/workflows/build-apk.yml` فایل‌های رسمی `.aar` را از ریلیزهای GitHub دانلود کرده و `app-debug.apk` را می‌سازد.
+برای ساخت خودکار APK، ورک‌فلوی GitHub Actions در مسیر `.github/workflows/build-apk.yml` فایل‌های رسمی `.aar` را از ریلیزهای GitHub دانلود، تست‌های واحد را اجرا و APKهای `debug` و `release` را می‌سازد و با کلید ثابت امضا می‌کند.
+
+برای فعال کردن امضای ثابت (نصب آپدیت بدون حذف نسخه قبلی)، [راهنمای تنظیم GitHub Secrets](docs/SIGNING_FA.md) را دنبال کنید.

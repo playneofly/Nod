@@ -16,3 +16,11 @@
 -keepclassmembers class com.nod.vpn.** {
     *** Companion;
 }
+
+# Keep ZXing QR code encoder/decoder
+-keep class com.google.zxing.** { *; }
+-dontwarn com.google.zxing.**
+
+# Keep CameraX internal descriptors
+-keep class androidx.camera.** { *; }
+-dontwarn androidx.camera.**

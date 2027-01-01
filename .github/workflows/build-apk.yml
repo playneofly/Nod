@@ -19,10 +19,20 @@ on:
 permissions:
   contents: read
 
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  ANDROID_COMPILE_SDK: "36"
+  ANDROID_BUILD_TOOLS: "36.0.0"
+  GRADLE_VERSION: "9.3.1"
+  GRADLE_OPTS: "-Dorg.gradle.jvmargs=-Xmx3072m -Dfile.encoding=UTF-8"
+
 jobs:
   build-apk:
     runs-on: ubuntu-latest
-    timeout-minutes: 25
+    timeout-minutes: 30
 
     steps:
       - name: Checkout repository
@@ -36,15 +46,25 @@ jobs:
 
       - name: Set up Android SDK
         uses: android-actions/setup-android@v3
-        with:
-          packages: "platform-tools platforms;android-36 build-tools;36.0.0"
 
-      - name: Set up Gradle 9.3.1
+      - name: Install required Android SDK packages
+        run: |
+          set -euo pipefail
+          yes | sdkmanager --licenses > /dev/null || true
+          sdkmanager \
+            "platform-tools" \
+            "platforms;android-${ANDROID_COMPILE_SDK}" \
+            "build-tools;${ANDROID_BUILD_TOOLS}"
+          test -d "${ANDROID_HOME}/platforms/android-${ANDROID_COMPILE_SDK}"
+          test -x "${ANDROID_HOME}/build-tools/${ANDROID_BUILD_TOOLS}/apksigner"
+          test -x "${ANDROID_HOME}/build-tools/${ANDROID_BUILD_TOOLS}/zipalign"
+
+      - name: Set up Gradle
         uses: gradle/actions/setup-gradle@v4
         with:
-          gradle-version: "9.3.1"
+          gradle-version: ${{ env.GRADLE_VERSION }}
 
-      - name: Download libv2ray.aar from 2dust/AndroidLibXrayLite official releases
+      - name: Download & verify libv2ray.aar (2dust/AndroidLibXrayLite)
         env:
           XRAY_TAG: ${{ inputs.xray_lib_tag || 'latest' }}
           GH_TOKEN: ${{ github.token }}
@@ -57,12 +77,26 @@ jobs:
             URL="https://github.com/2dust/AndroidLibXrayLite/releases/download/${XRAY_TAG}/libv2ray.aar"
           fi
           echo "Downloading $URL ..."
-          curl -fSL --retry 3 --retry-delay 3 -o app/libs/libv2ray.aar "$URL"
+          curl -fSL --retry 4 --retry-delay 4 -o app/libs/libv2ray.aar "$URL"
           test -s app/libs/libv2ray.aar
           unzip -t app/libs/libv2ray.aar > /dev/null
+
+          # Verify expected ABIs and gomobile Java API surface
+          unzip -l app/libs/libv2ray.aar | grep -q "classes.jar" || { echo "::error::libv2ray.aar missing classes.jar"; exit 1; }
+          unzip -l app/libs/libv2ray.aar | grep -q "jni/arm64-v8a/libgojni.so" || { echo "::error::libv2ray.aar missing arm64-v8a libgojni.so"; exit 1; }
+
+          TMP_JAR="${RUNNER_TEMP}/libv2ray-classes.jar"
+          unzip -p app/libs/libv2ray.aar classes.jar > "$TMP_JAR"
+          echo "=== libv2ray.Libv2ray ==="
+          javap -cp "$TMP_JAR" libv2ray.Libv2ray
+          echo "=== libv2ray.CoreController ==="
+          javap -cp "$TMP_JAR" libv2ray.CoreController
+          echo "=== libv2ray.CoreCallbackHandler ==="
+          javap -cp "$TMP_JAR" libv2ray.CoreCallbackHandler
+          rm -f "$TMP_JAR"
           ls -lh app/libs/libv2ray.aar
 
-      - name: Download hev-socks5-tunnel.aar from heiher/hev-socks5-tunnel official releases
+      - name: Download & verify hev-socks5-tunnel.aar (heiher/hev-socks5-tunnel)
         env:
           HEV_TAG: ${{ inputs.hev_tunnel_tag || 'latest' }}
           GH_TOKEN: ${{ github.token }}
@@ -74,26 +108,43 @@ jobs:
           else
             API_URL="https://api.github.com/repos/heiher/hev-socks5-tunnel/releases/tags/${HEV_TAG}"
           fi
-          ASSET_URL=$(curl -fsSL \
+
+          RELEASE_JSON=$(curl -fsSL \
             -H "Authorization: Bearer ${GH_TOKEN}" \
             -H "Accept: application/vnd.github+json" \
-            "$API_URL" \
+            "$API_URL")
+
+          ASSET_URL=$(printf '%s' "$RELEASE_JSON" \
             | jq -r '.assets[] | select(.name | endswith(".aar")) | .browser_download_url' \
             | head -n 1)
+
           if [ -z "$ASSET_URL" ] || [ "$ASSET_URL" = "null" ]; then
-            echo "::error::Could not find .aar release asset in $API_URL"
+            echo "::error::No .aar asset found in $API_URL. Available assets:"
+            printf '%s' "$RELEASE_JSON" | jq -r '.assets[].name'
             exit 1
           fi
+
           echo "Downloading $ASSET_URL ..."
-          curl -fSL --retry 3 --retry-delay 3 -o app/libs/hev-socks5-tunnel.aar "$ASSET_URL"
+          curl -fSL --retry 4 --retry-delay 4 -o app/libs/hev-socks5-tunnel.aar "$ASSET_URL"
           test -s app/libs/hev-socks5-tunnel.aar
           unzip -t app/libs/hev-socks5-tunnel.aar > /dev/null
+
+          # Verify expected ABIs and JNI binding class
+          unzip -l app/libs/hev-socks5-tunnel.aar | grep -q "classes.jar" || { echo "::error::hev-socks5-tunnel.aar missing classes.jar"; exit 1; }
+          unzip -l app/libs/hev-socks5-tunnel.aar | grep -q "jni/arm64-v8a/libhev-socks5-tunnel.so" || { echo "::error::hev-socks5-tunnel.aar missing arm64-v8a libhev-socks5-tunnel.so"; exit 1; }
+
+          TMP_JAR="${RUNNER_TEMP}/hev-classes.jar"
+          unzip -p app/libs/hev-socks5-tunnel.aar classes.jar > "$TMP_JAR"
+          echo "=== hev.htproxy.TProxyService ==="
+          javap -cp "$TMP_JAR" hev.htproxy.TProxyService
+          rm -f "$TMP_JAR"
           ls -lh app/libs/hev-socks5-tunnel.aar
 
-      - name: Ensure debug keystore exists
+      - name: Ensure temporary debug keystore exists for Gradle config
         run: |
+          set -euo pipefail
           if [ ! -f debug.keystore ]; then
-            keytool -genkeypair -v \
+            keytool -genkeypair \
               -keystore debug.keystore \
               -storepass android \
               -alias androiddebugkey \
@@ -107,12 +158,90 @@ jobs:
       - name: Run unit tests
         run: gradle :app:testDebugUnitTest --stacktrace
 
-      - name: Build Debug APK
-        run: gradle :app:assembleDebug --stacktrace
+      - name: Build Debug & Release APKs
+        run: gradle :app:assembleDebug :app:assembleRelease --stacktrace
 
-      - name: Upload APK artifact
+      - name: Apply stable signing from GitHub Secrets (if configured)
+        id: sign
+        env:
+          KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
+          KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+        run: |
+          set -euo pipefail
+          OUT_DIR="${RUNNER_TEMP}/signed-apks"
+          mkdir -p "$OUT_DIR"
+
+          APKSIGNER="${ANDROID_HOME}/build-tools/${ANDROID_BUILD_TOOLS}/apksigner"
+          ZIPALIGN="${ANDROID_HOME}/build-tools/${ANDROID_BUILD_TOOLS}/zipalign"
+
+          if [ -z "${KEYSTORE_BASE64:-}" ] || [ -z "${KEYSTORE_PASSWORD:-}" ] || [ -z "${KEY_ALIAS:-}" ] || [ -z "${KEY_PASSWORD:-}" ]; then
+            echo "::warning::Stable signing secrets are incomplete (need KEYSTORE_BASE64, KEYSTORE_PASSWORD, KEY_ALIAS, KEY_PASSWORD). APKs will use a temporary debug key and CANNOT be installed as in-place updates across CI runs. See docs/SIGNING_FA.md."
+            echo "signed=false" >> "$GITHUB_OUTPUT"
+            cp app/build/outputs/apk/debug/app-debug.apk "$OUT_DIR/nod-debug-unsigned-key.apk"
+            cp app/build/outputs/apk/release/app-release.apk "$OUT_DIR/nod-release-temp-key.apk"
+            exit 0
+          fi
+
+          KEYSTORE_PATH="${RUNNER_TEMP}/nod-signing.keystore"
+          printf '%s' "$KEYSTORE_BASE64" | tr -d '\r\n ' | base64 --decode > "$KEYSTORE_PATH"
+          test -s "$KEYSTORE_PATH"
+
+          # Validate keystore credentials and alias before signing
+          keytool -list \
+            -keystore "$KEYSTORE_PATH" \
+            -storepass:env KEYSTORE_PASSWORD \
+            -alias "$KEY_ALIAS" > /dev/null
+
+          for variant in debug release; do
+            IN_APK="app/build/outputs/apk/${variant}/app-${variant}.apk"
+            ALIGNED_APK="${RUNNER_TEMP}/nod-${variant}-aligned.apk"
+            FINAL_APK="${OUT_DIR}/nod-${variant}.apk"
+
+            "$ZIPALIGN" -f -p 4 "$IN_APK" "$ALIGNED_APK"
+            "$APKSIGNER" sign \
+              --v1-signing-enabled true \
+              --v2-signing-enabled true \
+              --v3-signing-enabled true \
+              --ks "$KEYSTORE_PATH" \
+              --ks-key-alias "$KEY_ALIAS" \
+              --ks-pass "env:KEYSTORE_PASSWORD" \
+              --key-pass "env:KEY_PASSWORD" \
+              --out "$FINAL_APK" \
+              "$ALIGNED_APK"
+
+            echo "=== Verified signature: ${FINAL_APK} ==="
+            "$APKSIGNER" verify --verbose --print-certs "$FINAL_APK" | grep -E "Verifies|Signer #1 certificate SHA-256"
+            rm -f "$ALIGNED_APK"
+          done
+
+          echo "signed=true" >> "$GITHUB_OUTPUT"
+
+      - name: Remove temporary signing keystore
+        if: always()
+        run: rm -f "${RUNNER_TEMP}/nod-signing.keystore"
+
+      - name: Upload signed Release APK artifact
+        if: steps.sign.outputs.signed == 'true'
+        uses: actions/upload-artifact@v4
+        with:
+          name: nod-release-apk
+          path: ${{ runner.temp }}/signed-apks/nod-release.apk
+          if-no-files-found: error
+
+      - name: Upload signed Debug APK artifact
+        if: steps.sign.outputs.signed == 'true'
         uses: actions/upload-artifact@v4
         with:
           name: nod-debug-apk
-          path: app/build/outputs/apk/debug/app-debug.apk
+          path: ${{ runner.temp }}/signed-apks/nod-debug.apk
+          if-no-files-found: error
+
+      - name: Upload temporary-key APKs (secrets not yet configured)
+        if: steps.sign.outputs.signed != 'true'
+        uses: actions/upload-artifact@v4
+        with:
+          name: nod-apk-temp-key
+          path: ${{ runner.temp }}/signed-apks/*.apk
           if-no-files-found: error

@@ -1,0 +1,131 @@
+package com.nod.vpn.core.engine
+
+import com.nod.vpn.data.settings.EngineId
+import com.nod.vpn.data.settings.NodSettings
+import com.nod.vpn.data.settings.WarpAccount
+import com.nod.vpn.data.xray.FragmentProfile
+import com.nod.vpn.data.xray.XrayConfigBuilder
+import com.nod.vpn.vpn.XrayCoreBridge
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.withTimeoutOrNull
+import libv2ray.CoreCallbackHandler
+import libv2ray.CoreController
+
+class WarpEngine(
+    private val coreBridge: XrayCoreBridge,
+    override val capabilities: EngineCapabilities,
+    private val accountProvider: () -> WarpAccount?,
+    private val fragmentLookup: (String) -> FragmentProfile?
+) : ConnectionEngine {
+
+    override val id: EngineId = EngineId.WARP
+    override val displayNameFa: String = "Cloudflare WARP"
+
+    private val _status = MutableStateFlow(
+        if (capabilities.availableInBuild) EngineStatus.IDLE else EngineStatus.UNAVAILABLE
+    )
+    override val status: StateFlow<EngineStatus> = _status.asStateFlow()
+
+    @Volatile
+    private var controller: CoreController? = null
+
+    private val callbackHandler = object : CoreCallbackHandler {
+        override fun startup(): Long = 0L
+        override fun shutdown(): Long = 0L
+        override fun onEmitStatus(code: Long, message: String?): Long = 0L
+    }
+
+    override suspend fun prepare(settings: NodSettings): Boolean {
+        if (!capabilities.availableInBuild) {
+            _status.value = EngineStatus.UNAVAILABLE
+            return false
+        }
+        if (accountProvider() == null) {
+            _status.value = EngineStatus.IDLE
+            return false
+        }
+        return runCatching {
+            coreBridge.ensureInitialized()
+            if (controller == null) {
+                controller = coreBridge.newController(callbackHandler)
+            }
+            _status.value = EngineStatus.IDLE
+            true
+        }.getOrElse {
+            _status.value = EngineStatus.ERROR
+            false
+        }
+    }
+
+    override suspend fun probe(tuple: CandidateTuple, settings: NodSettings, timeoutMs: Long): ProbeResult {
+        if (!capabilities.availableInBuild) {
+            return ProbeResult(tuple, false, failureReason = ProbeFailureReason.UNSUPPORTED_BY_CORE)
+        }
+        val account = accountProvider()
+            ?: return ProbeResult(tuple, false, failureReason = ProbeFailureReason.MISSING_CONFIG, detail = "WARP ثبت‌نام نشده است")
+
+        _status.value = EngineStatus.PROBING
+        val configJson = XrayConfigBuilder.buildWarpConfig(
+            account = account,
+            routingProfile = settings.routingProfile,
+            fragmentProfile = tuple.fragmentProfileId?.let(fragmentLookup),
+            endpointOverride = tuple.overrideAddress?.let { "$it:${tuple.port}" }
+        )
+        val delay = withTimeoutOrNull(timeoutMs) {
+            coreBridge.measureRawConfigDelay(configJson)
+        } ?: return ProbeResult(tuple, false, failureReason = ProbeFailureReason.TIMEOUT)
+
+        return if (delay > 0L) {
+            ProbeResult(tuple, true, delayMs = delay)
+        } else {
+            ProbeResult(tuple, false, failureReason = ProbeFailureReason.HTTP_NOT_204)
+        }
+    }
+
+    override suspend fun start(tuple: CandidateTuple, settings: NodSettings): Boolean {
+        if (!capabilities.availableInBuild) {
+            _status.value = EngineStatus.UNAVAILABLE
+            return false
+        }
+        val account = accountProvider() ?: return false
+        _status.value = EngineStatus.STARTING
+        return try {
+            stop()
+            val configJson = XrayConfigBuilder.buildWarpConfig(
+                account = account,
+                routingProfile = settings.routingProfile,
+                fragmentProfile = tuple.fragmentProfileId?.let(fragmentLookup),
+                endpointOverride = tuple.overrideAddress?.let { "$it:${tuple.port}" }
+            )
+            val ctrl = controller ?: coreBridge.newController(callbackHandler).also { controller = it }
+            ctrl.startLoop(configJson, 0)
+            _status.value = EngineStatus.RUNNING
+            true
+        } catch (_: Exception) {
+            _status.value = EngineStatus.ERROR
+            false
+        }
+    }
+
+    override suspend fun stop() {
+        _status.value = EngineStatus.STOPPING
+        runCatching {
+            controller?.let { if (it.isRunning) it.stopLoop() }
+        }
+        _status.value = if (capabilities.availableInBuild) EngineStatus.IDLE else EngineStatus.UNAVAILABLE
+    }
+
+    override suspend fun checkActiveHealth(timeoutMs: Long): Long {
+        val ctrl = controller ?: return -1L
+        val running = runCatching { ctrl.isRunning }.getOrDefault(false)
+        if (!running) return -1L
+        val fromCore = withTimeoutOrNull(timeoutMs) {
+            runCatching { ctrl.measureDelay(XrayConfigBuilder.DELAY_TEST_URL) }.getOrDefault(-1L)
+        } ?: -1L
+        if (fromCore > 0L) return fromCore
+        val check = ConnectivityVerifier.verifyThroughLocalProxy(timeoutMs = timeoutMs.toInt().coerceIn(2000, 7000))
+        return if (check.passed) check.delayMs else -1L
+    }
+}

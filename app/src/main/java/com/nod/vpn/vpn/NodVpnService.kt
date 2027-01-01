@@ -6,18 +6,37 @@ import android.app.NotificationManager
 import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
+import android.content.IntentFilter
 import android.content.pm.ServiceInfo
+import android.net.ConnectivityManager
+import android.net.Network
+import android.net.NetworkCapabilities
+import android.net.NetworkRequest
+import android.net.TrafficStats
 import android.net.VpnService
+import android.os.BatteryManager
 import android.os.Build
 import android.os.ParcelFileDescriptor
+import android.os.Process
 import androidx.core.app.NotificationCompat
 import com.nod.vpn.MainActivity
 import com.nod.vpn.NodApplication
 import com.nod.vpn.R
+import com.nod.vpn.core.engine.AutoConnector
+import com.nod.vpn.core.engine.CandidateStatus
+import com.nod.vpn.core.engine.CandidateTuple
+import com.nod.vpn.core.engine.ConnectionEngine
+import com.nod.vpn.core.engine.ConnectivityVerifier
+import com.nod.vpn.core.engine.DnsTunnelEngine
+import com.nod.vpn.core.engine.PsiphonEngine
+import com.nod.vpn.core.engine.TorEngine
+import com.nod.vpn.core.engine.WarpEngine
+import com.nod.vpn.core.engine.XrayEngine
 import com.nod.vpn.data.model.OperatorInfo
-import com.nod.vpn.data.model.ServerConfigEntity
+import com.nod.vpn.data.model.Protocol
 import com.nod.vpn.data.model.VpnPhase
 import com.nod.vpn.data.network.OperatorDetector
+import com.nod.vpn.data.settings.EngineId
 import com.nod.vpn.data.xray.XrayConfigBuilder
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -27,34 +46,96 @@ import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
-import libv2ray.CoreCallbackHandler
-import libv2ray.CoreController
 
 class NodVpnService : VpnService() {
 
     private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private var connectJob: Job? = null
     private var healthJob: Job? = null
+    private var speedJob: Job? = null
+    private var backgroundOptimizeJob: Job? = null
 
     private var vpnInterface: ParcelFileDescriptor? = null
-    private var coreController: CoreController? = null
-    private var activeServer: ServerConfigEntity? = null
+    private var activeEngine: ConnectionEngine? = null
+    private var activeTuple: CandidateTuple? = null
     private var failoverCount: Int = 0
     private var manualDisconnect = false
+    private var lastOperatorKey: String = ""
 
-    private val repository by lazy { (application as NodApplication).container.repository }
-    private val coreBridge by lazy { (application as NodApplication).container.xrayCoreBridge }
+    private val container by lazy { (application as NodApplication).container }
+    private val repository by lazy { container.repository }
+    private val settingsStore by lazy { container.settingsStore }
+    private val coreBridge by lazy { container.xrayCoreBridge }
+    private val edgeHunter by lazy { container.edgeHunter }
+    private val matrixGenerator by lazy { container.matrixGenerator }
 
-    private val coreCallback = object : CoreCallbackHandler {
-        override fun startup(): Long = 0L
-        override fun shutdown(): Long = 0L
-        override fun onEmitStatus(code: Long, message: String?): Long = 0L
+    private val fragmentLookup by lazy {
+        val map = edgeHunter.loadFragmentProfiles().associateBy { it.id }
+        return@lazy { id: String -> map[id] }
+    }
+
+    private val engines: Map<EngineId, ConnectionEngine> by lazy {
+        val caps = container.coreCapabilities
+        mapOf(
+            EngineId.XRAY to XrayEngine(
+                coreBridge = coreBridge,
+                capabilities = caps.engineCapability(EngineId.XRAY),
+                serverLookup = { repository.getServerById(it) },
+                fragmentLookup = fragmentLookup
+            ),
+            EngineId.WARP to WarpEngine(
+                coreBridge = coreBridge,
+                capabilities = caps.engineCapability(EngineId.WARP),
+                accountProvider = { settingsStore.loadWarpAccount() },
+                fragmentLookup = fragmentLookup
+            ),
+            EngineId.PSIPHON to PsiphonEngine(caps.engineCapability(EngineId.PSIPHON)),
+            EngineId.TOR to TorEngine(caps.engineCapability(EngineId.TOR)),
+            EngineId.DNS_TUNNEL to DnsTunnelEngine(caps.engineCapability(EngineId.DNS_TUNNEL))
+        )
+    }
+
+    private val orchestrator by lazy {
+        AutoConnector(
+            engines = engines,
+            onTimelineUpdate = { timeline ->
+                VpnStateHolder.update { it.copy(pathsTimeline = timeline) }
+            },
+            onTelemetryUpdate = { telemetry ->
+                VpnStateHolder.update { it.copy(matrixTelemetry = telemetry) }
+            }
+        )
+    }
+
+    private var networkCallbackRegistered = false
+    private val networkCallback = object : ConnectivityManager.NetworkCallback() {
+        override fun onAvailable(network: Network) {
+            if (manualDisconnect) return
+            val settings = settingsStore.settings.value
+            if (!settings.autoReconnectOnNetworkSwitch) return
+            val currentOp = OperatorDetector.detectCurrent(this@NodVpnService)
+            if (lastOperatorKey.isNotEmpty() && currentOp.key != lastOperatorKey && activeTuple != null) {
+                lastOperatorKey = currentOp.key
+                connectJob?.cancel()
+                healthJob?.cancel()
+                connectJob = serviceScope.launch {
+                    VpnStateHolder.update {
+                        it.copy(
+                            phase = VpnPhase.SWITCHING,
+                            statusText = getString(R.string.status_network_changed),
+                            operatorDisplayName = currentOp.displayName
+                        )
+                    }
+                    connectFlow(requestedServerId = null, excludedKeys = emptySet(), isSwitchAttempt = true)
+                }
+            }
+        }
     }
 
     override fun onCreate() {
         super.onCreate()
         createNotificationChannel()
-        coreController = coreBridge.newController(coreCallback)
+        registerNetworkWatcher()
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
@@ -66,11 +147,13 @@ class NodVpnService : VpnService() {
             ACTION_CONNECT -> {
                 manualDisconnect = false
                 val requestedServerId = intent.getLongExtra(EXTRA_SERVER_ID, -1L).takeIf { it > 0 }
-                startForegroundWithStatus(getString(R.string.notif_title_connecting), null)
+                startForegroundWithStatus(getString(R.string.notif_title_connecting), getString(R.string.status_searching_paths))
                 connectJob?.cancel()
                 healthJob?.cancel()
+                speedJob?.cancel()
+                backgroundOptimizeJob?.cancel()
                 connectJob = serviceScope.launch {
-                    connectFlow(requestedServerId = requestedServerId, excludedIds = emptySet())
+                    connectFlow(requestedServerId = requestedServerId, excludedKeys = emptySet())
                 }
             }
         }
@@ -84,6 +167,7 @@ class NodVpnService : VpnService() {
     }
 
     override fun onDestroy() {
+        unregisterNetworkWatcher()
         stopTunnelEngines()
         serviceScope.cancel()
         super.onDestroy()
@@ -91,15 +175,41 @@ class NodVpnService : VpnService() {
 
     private suspend fun connectFlow(
         requestedServerId: Long?,
-        excludedIds: Set<Long>,
+        excludedKeys: Set<String>,
         isSwitchAttempt: Boolean = false
     ) {
         val operator = OperatorDetector.detectCurrent(this)
-        val allServers = repository.getAllServers()
-        val candidates = allServers.filterNot { it.id in excludedIds }
+        lastOperatorKey = operator.key
+        val settings = settingsStore.settings.value
+        val servers = repository.getAllServers()
+        val memory = repository.getTopWorkingTuples(operator.key)
+        val edges = repository.getBestEdgesForOperator(operator.key)
+        val warpAccount = settingsStore.loadWarpAccount()
+        val capsMap = engines.mapValues { it.value.capabilities }
 
-        if (candidates.isEmpty()) {
-            val msg = if (allServers.isEmpty()) {
+        VpnStateHolder.update {
+            it.copy(
+                phase = if (isSwitchAttempt) VpnPhase.SWITCHING else VpnPhase.TESTING,
+                statusText = if (isSwitchAttempt) getString(R.string.status_switching_path) else getString(R.string.status_searching_paths),
+                operatorDisplayName = operator.displayName,
+                errorMessage = null
+            )
+        }
+
+        val matrix = matrixGenerator.generateInitialMatrix(
+            servers = servers,
+            memory = memory,
+            edges = edges,
+            settings = settings,
+            warpAccount = warpAccount,
+            capabilities = capsMap,
+            requestedServerId = requestedServerId,
+            excludedKeys = excludedKeys,
+            budgetCap = if (settings.dataSaver) 30 else 80
+        )
+
+        if (matrix.orderedInitial.isEmpty()) {
+            val msg = if (servers.isEmpty() && warpAccount == null) {
                 getString(R.string.home_empty_title)
             } else {
                 getString(R.string.msg_no_working_server)
@@ -108,125 +218,70 @@ class NodVpnService : VpnService() {
             return
         }
 
-        if (requestedServerId != null && !isSwitchAttempt) {
-            val selected = candidates.firstOrNull { it.id == requestedServerId }
-            if (selected != null) {
-                VpnStateHolder.update {
-                    it.copy(
-                        phase = VpnPhase.CONNECTING,
-                        activeServerId = selected.id,
-                        activeServerName = selected.name,
-                        activeProtocol = selected.protocolEnum,
-                        errorMessage = null
-                    )
-                }
-                val delayMs = coreBridge.measureConfigDelay(selected)
-                repository.updateServerDelay(selected.id, delayMs)
-                if (delayMs > 0L) {
-                    val started = startTunnelWithServer(selected, delayMs, operator)
-                    if (started) return
-                }
+        // Prepare available engines cleanly before racing
+        engines.values.forEach { engine ->
+            if (engine.id in settings.enabledEngines && engine.capabilities.availableInBuild) {
+                engine.prepare(settings)
             }
         }
 
-        val preferredId = repository.getPreferredServerId(operator.key)
-        val preferredServer = preferredId?.let { id -> candidates.firstOrNull { it.id == id } }
-        if (preferredServer != null) {
-            VpnStateHolder.update {
-                it.copy(
-                    phase = if (isSwitchAttempt) VpnPhase.SWITCHING else VpnPhase.TESTING,
-                    activeServerName = preferredServer.name,
-                    activeProtocol = preferredServer.protocolEnum,
-                    testedCount = 0,
-                    totalToTest = candidates.size,
-                    errorMessage = null
-                )
-            }
-            val prefDelay = coreBridge.measureConfigDelay(preferredServer)
-            repository.updateServerDelay(preferredServer.id, prefDelay)
-            if (prefDelay > 0L) {
-                val started = startTunnelWithServer(preferredServer, prefDelay, operator)
-                if (started) return
-            }
-        }
+        val outcome = orchestrator.findFirstWorking(
+            matrix = matrix,
+            settings = settings,
+            batteryPercent = readBatteryPercent(),
+            maxRetries = if (settings.dataSaver) 0 else 1
+        )
 
-        val remaining = if (preferredServer != null) {
-            candidates.filterNot { it.id == preferredServer.id }
-        } else {
-            candidates
-        }
-
-        if (remaining.isEmpty()) {
+        val winner = outcome.winner
+        if (winner == null) {
             failAndStop(getString(R.string.msg_no_working_server))
             return
         }
 
-        VpnStateHolder.update {
-            it.copy(
-                phase = if (isSwitchAttempt) VpnPhase.SWITCHING else VpnPhase.TESTING,
-                testedCount = 0,
-                totalToTest = remaining.size,
-                errorMessage = null
-            )
-        }
+        if (manualDisconnect) return
 
-        val results = coreBridge.measureBatchParallel(
-            configs = remaining,
-            maxParallel = XrayCoreBridge.MAX_PARALLEL_TESTS
-        ) { result, completed, total ->
-            repository.updateServerDelay(result.server.id, result.delayMs)
-            VpnStateHolder.update { current ->
-                current.copy(
-                    testedCount = completed,
-                    totalToTest = total
-                )
+        val started = startTunnelWithTuple(
+            tuple = winner.tuple,
+            measuredDelayMs = winner.delayMs,
+            operator = operator
+        )
+        if (!started) {
+            val nextExcluded = excludedKeys + winner.tuple.canonicalKey
+            if (nextExcluded.size < matrix.orderedInitial.size && !manualDisconnect) {
+                connectFlow(requestedServerId = null, excludedKeys = nextExcluded, isSwitchAttempt = true)
+            } else {
+                failAndStop(getString(R.string.msg_no_working_server))
             }
         }
-
-        val sortedWorking = results
-            .filter { it.delayMs > 0L }
-            .sortedBy { it.delayMs }
-
-        if (sortedWorking.isEmpty()) {
-            failAndStop(getString(R.string.msg_no_working_server))
-            return
-        }
-
-        for (winner in sortedWorking) {
-            if (manualDisconnect) return
-            val started = startTunnelWithServer(winner.server, winner.delayMs, operator)
-            if (started) return
-        }
-
-        failAndStop(getString(R.string.msg_no_working_server))
     }
 
-    private suspend fun startTunnelWithServer(
-        server: ServerConfigEntity,
+    private suspend fun startTunnelWithTuple(
+        tuple: CandidateTuple,
         measuredDelayMs: Long,
         operator: OperatorInfo
     ): Boolean {
+        val engine = engines[tuple.engineId] ?: return false
+        val settings = settingsStore.settings.value
+
         VpnStateHolder.update {
             it.copy(
                 phase = VpnPhase.CONNECTING,
-                activeServerId = server.id,
-                activeServerName = server.name,
-                activeProtocol = server.protocolEnum,
+                statusText = getString(R.string.status_verifying_tunnel),
+                activeServerId = tuple.serverId,
+                activeServerName = tuple.displayName,
+                activeProtocol = Protocol.entries.firstOrNull { p -> p.name == tuple.protocol },
+                activeEngineId = tuple.engineId.name,
+                activePathTag = tuple.pathTag.labelFa,
                 activeDelayMs = measuredDelayMs,
                 errorMessage = null
             )
         }
 
         return try {
-            stopTunnelEngines()
-
-            val configJson = XrayConfigBuilder.buildFullConfig(server)
-            val controller = coreController ?: coreBridge.newController(coreCallback).also {
-                coreController = it
-            }
+            stopTunnelEnginesSuspend()
 
             val builder = Builder()
-                .setSession(server.name)
+                .setSession(tuple.displayName.take(40))
                 .setMtu(Tun2SocksBridge.TUN_MTU)
                 .addAddress(Tun2SocksBridge.TUN_IPV4, 30)
                 .addAddress(Tun2SocksBridge.TUN_IPV6, 126)
@@ -235,100 +290,160 @@ class NodVpnService : VpnService() {
                 .addDnsServer("1.1.1.1")
                 .addDnsServer("8.8.8.8")
 
+            // Disallow Nod itself plus any user-excluded apps (per-app tunneling)
             runCatching { builder.addDisallowedApplication(packageName) }
+            settings.excludedPackages.forEach { pkg ->
+                if (pkg.isNotBlank()) runCatching { builder.addDisallowedApplication(pkg) }
+            }
 
-            val pfd = builder.establish() ?: error("VPN interface establishment returned null")
+            val pfd = builder.establish() ?: error("VPN interface returned null")
             vpnInterface = pfd
 
-            controller.startLoop(configJson, 0)
+            val engineStarted = engine.start(tuple, settings)
+            if (!engineStarted) error("Engine failed to start")
 
             Tun2SocksBridge.start(
                 context = this,
                 tunFd = pfd.fd,
                 socksHost = XrayConfigBuilder.LOCAL_SOCKS_HOST,
-                socksPort = XrayConfigBuilder.LOCAL_SOCKS_PORT
+                socksPort = engine.capabilities.localSocksPort
             )
 
-            activeServer = server
-            repository.rememberWorkingServer(operator, server, measuredDelayMs)
+            // HARD RULE: Only enter CONNECTED after a real HTTP 204 check through the active tunnel!
+            val httpPort = engine.capabilities.localHttpPort
+            val verifyResult = if (httpPort != null) {
+                ConnectivityVerifier.verifyThroughLocalProxy(
+                    proxyType = java.net.Proxy.Type.HTTP,
+                    port = httpPort,
+                    timeoutMs = 6000
+                )
+            } else {
+                val coreDelay = engine.checkActiveHealth(6000L)
+                com.nod.vpn.core.engine.Http204CheckResult(passed = coreDelay > 0L, delayMs = coreDelay)
+            }
 
-            VpnStateHolder.update {
-                it.copy(
+            if (!verifyResult.passed) {
+                stopTunnelEngines()
+                tuple.serverId?.let { repository.recordServerFailure(it) }
+                repository.recordTupleFailure(operator.key, tuple.canonicalKey, tuple.engineId.name, tuple.displayName)
+                return false
+            }
+
+            val finalDelay = verifyResult.delayMs.takeIf { it > 0L } ?: measuredDelayMs
+            activeEngine = engine
+            activeTuple = tuple
+
+            // Persist working tuple for this operator/network
+            repository.rememberWorkingTuple(
+                operatorKey = operator.key,
+                tupleKey = tuple.canonicalKey,
+                engineId = tuple.engineId.name,
+                serverId = tuple.serverId,
+                displayName = tuple.displayName,
+                delayMs = finalDelay
+            )
+            tuple.serverId?.let { id ->
+                repository.recordServerSuccess(id, finalDelay)
+                repository.getServerById(id)?.let { srv ->
+                    repository.rememberWorkingServer(operator, srv, finalDelay)
+                }
+            }
+
+            val connectedNow = System.currentTimeMillis()
+            VpnStateHolder.update { current ->
+                current.copy(
                     phase = VpnPhase.CONNECTED,
-                    activeServerId = server.id,
-                    activeServerName = server.name,
-                    activeProtocol = server.protocolEnum,
-                    activeDelayMs = measuredDelayMs,
+                    statusText = getString(R.string.status_connected_calm),
+                    activeServerId = tuple.serverId,
+                    activeServerName = tuple.displayName,
+                    activeProtocol = Protocol.entries.firstOrNull { p -> p.name == tuple.protocol },
+                    activeEngineId = tuple.engineId.name,
+                    activePathTag = tuple.pathTag.labelFa,
+                    activeDelayMs = finalDelay,
+                    connectedAtEpochMs = connectedNow,
                     failoverCount = failoverCount,
                     errorMessage = null,
-                    coreVersion = coreBridge.getCoreVersion()
+                    coreVersion = container.coreCapabilities.xrayVersion
                 )
             }
 
             updateNotification(
                 title = getString(R.string.notif_title_connected),
-                text = "${server.name} • $measuredDelayMs ms"
+                text = "${tuple.displayName} • $finalDelay ms"
             )
-            startHealthMonitor(server.id)
-            true
-        } catch (e: Exception) {
-            stopTunnelEngines()
-            repository.updateServerDelay(server.id, -1L)
-            VpnStateHolder.update {
-                it.copy(
-                    errorMessage = getString(R.string.msg_core_error, e.localizedMessage ?: "unknown")
-                )
+            startSpeedMonitor()
+            startHealthMonitor(tuple, operator)
+            if (settings.backgroundFasterSearch && !settings.dataSaver) {
+                startBackgroundTier2Search(tuple, operator)
             }
+            true
+        } catch (_: Exception) {
+            stopTunnelEngines()
+            tuple.serverId?.let { repository.recordServerFailure(it) }
             false
         }
     }
 
-    private fun startHealthMonitor(monitoredServerId: Long) {
+    private fun startSpeedMonitor() {
+        speedJob?.cancel()
+        speedJob = serviceScope.launch {
+            val uid = Process.myUid()
+            var prevRx = TrafficStats.getUidRxBytes(uid).coerceAtLeast(0L)
+            var prevTx = TrafficStats.getUidTxBytes(uid).coerceAtLeast(0L)
+            while (isActive && !manualDisconnect) {
+                delay(1000L)
+                val nowRx = TrafficStats.getUidRxBytes(uid).coerceAtLeast(0L)
+                val nowTx = TrafficStats.getUidTxBytes(uid).coerceAtLeast(0L)
+                val rxRate = (nowRx - prevRx).coerceAtLeast(0L)
+                val txRate = (nowTx - prevTx).coerceAtLeast(0L)
+                prevRx = nowRx
+                prevTx = nowTx
+                val totalSample = rxRate + txRate
+                VpnStateHolder.update { current ->
+                    val nextHistory = (current.speedHistory + totalSample).takeLast(24)
+                    current.copy(
+                        rxBytesPerSec = rxRate,
+                        txBytesPerSec = txRate,
+                        speedHistory = nextHistory
+                    )
+                }
+            }
+        }
+    }
+
+    private fun startHealthMonitor(monitoredTuple: CandidateTuple, operator: OperatorInfo) {
         healthJob?.cancel()
         healthJob = serviceScope.launch {
             var consecutiveFailures = 0
             while (isActive && !manualDisconnect) {
                 delay(HEALTH_CHECK_INTERVAL_MS)
-                val controller = coreController ?: break
-                val isRunning = runCatching { controller.isRunning }.getOrDefault(false)
-                val delayMs = if (isRunning) {
-                    runCatching {
-                        controller.measureDelay(XrayConfigBuilder.DELAY_TEST_URL)
-                    }.getOrDefault(-1L)
-                } else {
-                    -1L
-                }
+                val engine = activeEngine ?: break
+                val delayMs = engine.checkActiveHealth(6000L)
 
                 if (delayMs > 0L) {
                     consecutiveFailures = 0
-                    repository.updateServerDelay(monitoredServerId, delayMs)
-                    VpnStateHolder.update { current ->
-                        current.copy(activeDelayMs = delayMs)
-                    }
-                    activeServer?.let { srv ->
-                        updateNotification(
-                            title = getString(R.string.notif_title_connected),
-                            text = "${srv.name} • $delayMs ms"
-                        )
-                    }
+                    monitoredTuple.serverId?.let { repository.updateServerDelay(it, delayMs) }
+                    VpnStateHolder.update { it.copy(activeDelayMs = delayMs) }
+                    updateNotification(
+                        title = getString(R.string.notif_title_connected),
+                        text = "${monitoredTuple.displayName} • $delayMs ms"
+                    )
                 } else {
                     consecutiveFailures++
-                    repository.updateServerDelay(monitoredServerId, -1L)
+                    monitoredTuple.serverId?.let { repository.recordServerFailure(it) }
                     if (consecutiveFailures >= MAX_CONSECUTIVE_FAILURES) {
                         failoverCount++
                         VpnStateHolder.update {
                             it.copy(
                                 phase = VpnPhase.SWITCHING,
+                                statusText = getString(R.string.status_switching_path),
                                 failoverCount = failoverCount
                             )
                         }
-                        updateNotification(
-                            title = getString(R.string.notif_title_switching),
-                            text = null
-                        )
+                        updateNotification(getString(R.string.notif_title_switching), null)
                         connectFlow(
                             requestedServerId = null,
-                            excludedIds = setOf(monitoredServerId),
+                            excludedKeys = setOf(monitoredTuple.canonicalKey),
                             isSwitchAttempt = true
                         )
                         return@launch
@@ -338,18 +453,75 @@ class NodVpnService : VpnService() {
         }
     }
 
-    private fun stopTunnelEngines() {
-        Tun2SocksBridge.stop()
-        runCatching {
-            coreController?.let { ctrl ->
-                if (ctrl.isRunning) ctrl.stopLoop()
+    private fun startBackgroundTier2Search(currentWinner: CandidateTuple, operator: OperatorInfo) {
+        backgroundOptimizeJob?.cancel()
+        backgroundOptimizeJob = serviceScope.launch {
+            delay(25_000L)
+            if (manualDisconnect || activeTuple?.canonicalKey != currentWinner.canonicalKey) return@launch
+            if (readBatteryPercent() <= 20) return@launch
+
+            val sniCfg = edgeHunter.loadSniCandidates()
+            val edges = repository.getBestEdgesForOperator(operator.key)
+            val mutations = matrixGenerator.generateTier2Mutations(
+                winner = currentWinner,
+                sniCandidates = sniCfg.snis,
+                fingerprints = sniCfg.fingerprints,
+                fragmentIds = sniCfg.fragmentProfiles.map { it.id },
+                edges = edges,
+                excludedKeys = setOf(currentWinner.canonicalKey),
+                limit = 6
+            )
+            if (mutations.isEmpty()) return@launch
+            val engine = engines[currentWinner.engineId] ?: return@launch
+            val settings = settingsStore.settings.value
+            for (mut in mutations) {
+                if (manualDisconnect || activeTuple?.canonicalKey != currentWinner.canonicalKey) return@launch
+                val res = engine.probe(mut, settings, timeoutMs = 4500L)
+                if (res.success && res.delayMs > 0L) {
+                    val existing = VpnStateHolder.state.value.pathsTimeline.filterNot { it.tupleKey == mut.canonicalKey }
+                    val updated = existing + com.nod.vpn.core.engine.PathTimelineEntry(
+                        tupleKey = mut.canonicalKey,
+                        displayName = mut.displayName,
+                        engineId = mut.engineId,
+                        pathTag = mut.pathTag,
+                        tier = mut.tier,
+                        status = CandidateStatus.SUCCESS,
+                        delayMs = res.delayMs
+                    )
+                    VpnStateHolder.update { it.copy(pathsTimeline = updated.take(40)) }
+                    repository.rememberWorkingTuple(
+                        operatorKey = operator.key,
+                        tupleKey = mut.canonicalKey,
+                        engineId = mut.engineId.name,
+                        serverId = mut.serverId,
+                        displayName = mut.displayName,
+                        delayMs = res.delayMs
+                    )
+                }
             }
         }
-        runCatching {
-            vpnInterface?.close()
-        }
+    }
+
+    private suspend fun stopTunnelEnginesSuspend() {
+        Tun2SocksBridge.stop()
+        val prev = activeEngine
+        activeEngine = null
+        activeTuple = null
+        runCatching { prev?.stop() }
+        runCatching { vpnInterface?.close() }
         vpnInterface = null
-        activeServer = null
+    }
+
+    private fun stopTunnelEngines() {
+        Tun2SocksBridge.stop()
+        val prev = activeEngine
+        activeEngine = null
+        activeTuple = null
+        if (prev != null) {
+            serviceScope.launch { runCatching { prev.stop() } }
+        }
+        runCatching { vpnInterface?.close() }
+        vpnInterface = null
     }
 
     private fun failAndStop(message: String) {
@@ -357,6 +529,7 @@ class NodVpnService : VpnService() {
         VpnStateHolder.update {
             it.copy(
                 phase = VpnPhase.ERROR,
+                statusText = message,
                 errorMessage = message
             )
         }
@@ -367,11 +540,41 @@ class NodVpnService : VpnService() {
     private fun disconnectAndStop() {
         connectJob?.cancel()
         healthJob?.cancel()
+        speedJob?.cancel()
+        backgroundOptimizeJob?.cancel()
         stopTunnelEngines()
         failoverCount = 0
         VpnStateHolder.reset()
         stopForeground(STOP_FOREGROUND_REMOVE)
         stopSelf()
+    }
+
+    private fun readBatteryPercent(): Int = runCatching {
+        val intent = registerReceiver(null, IntentFilter(Intent.ACTION_BATTERY_CHANGED)) ?: return@runCatching 100
+        val level = intent.getIntExtra(BatteryManager.EXTRA_LEVEL, -1)
+        val scale = intent.getIntExtra(BatteryManager.EXTRA_SCALE, -1)
+        if (level >= 0 && scale > 0) (level * 100) / scale else 100
+    }.getOrDefault(100)
+
+    private fun registerNetworkWatcher() {
+        if (networkCallbackRegistered) return
+        runCatching {
+            val cm = getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager ?: return
+            val req = NetworkRequest.Builder()
+                .addCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
+                .build()
+            cm.registerNetworkCallback(req, networkCallback)
+            networkCallbackRegistered = true
+        }
+    }
+
+    private fun unregisterNetworkWatcher() {
+        if (!networkCallbackRegistered) return
+        runCatching {
+            val cm = getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager ?: return
+            cm.unregisterNetworkCallback(networkCallback)
+            networkCallbackRegistered = false
+        }
     }
 
     private fun createNotificationChannel() {
@@ -416,19 +619,14 @@ class NodVpnService : VpnService() {
     private fun startForegroundWithStatus(title: String, text: String?) {
         val notification = buildNotification(title, text)
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
-            startForeground(
-                NOTIFICATION_ID,
-                notification,
-                ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE
-            )
+            startForeground(NOTIFICATION_ID, notification, ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE)
         } else {
             startForeground(NOTIFICATION_ID, notification)
         }
     }
 
     private fun updateNotification(title: String, text: String?) {
-        val manager = getSystemService(NotificationManager::class.java)
-        manager?.notify(NOTIFICATION_ID, buildNotification(title, text))
+        getSystemService(NotificationManager::class.java)?.notify(NOTIFICATION_ID, buildNotification(title, text))
     }
 
     companion object {
