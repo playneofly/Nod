@@ -1,0 +1,113 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">نُد</string>
+    <string name="app_subtitle">اتصال آزاد، خصوصی و هوشمند</string>
+
+    <string name="nav_home">اتصال</string>
+    <string name="nav_servers">سرورها</string>
+    <string name="nav_subscriptions">اشتراک‌ها</string>
+
+    <string name="status_disconnected">قطع</string>
+    <string name="status_testing">در حال یافتن سریع‌ترین سرور…</string>
+    <string name="status_testing_progress">در حال تست (%1$d از %2$d)</string>
+    <string name="status_connecting">در حال اتصال به %1$s…</string>
+    <string name="status_connected">متصل</string>
+    <string name="status_switching">سرور قطع شد — در حال تعویض خودکار…</string>
+    <string name="status_error">خطا در اتصال</string>
+    <string name="action_connect">اتصال</string>
+    <string name="action_disconnect">قطع اتصال</string>
+    <string name="action_cancel">لغو</string>
+
+    <string name="operator_wifi">وای‌فای</string>
+    <string name="operator_unknown">شبکه نامشخص</string>
+    <string name="operator_remembered_badge">پیشنهاد برای این اپراتور</string>
+    <string name="operator_memory_title">حافظه اپراتورها</string>
+    <string name="operator_memory_empty">هنوز هیچ سرور موفقی برای اپراتورهای شما ثبت نشده است.</string>
+    <string name="action_clear">پاک کردن</string>
+
+    <string name="home_empty_title">هنوز سروری اضافه نکرده‌اید</string>
+    <string name="home_empty_body">یک کانفیگ (VLESS، VMess، Trojan یا SS) از کلیپ‌بورد، کد QR یا لینک اشتراک اضافه کنید.</string>
+    <string name="home_latency_label">تاخیر</string>
+    <string name="home_latency_ms">%1$d ms</string>
+    <string name="home_protocol_label">پروتکل</string>
+    <string name="home_failover_label">تعویض خودکار</string>
+    <string name="home_active_server">سرور فعال</string>
+    <string name="home_preferred_server">سرور برگزیده اپراتور</string>
+    <string name="home_quick_clipboard">از کلیپ‌بورد</string>
+    <string name="home_quick_qr">اسکن QR</string>
+    <string name="home_quick_sub">لینک اشتراک</string>
+    <string name="home_share_qr">اشتراک QR</string>
+
+    <string name="servers_title">سرورها</string>
+    <string name="servers_count">%1$d سرور</string>
+    <string name="servers_test_all">تست همگی</string>
+    <string name="servers_testing">در حال تست…</string>
+    <string name="servers_import">افزودن</string>
+    <string name="servers_empty_title">لیست سرورها خالی است</string>
+    <string name="servers_empty_body">با دکمه «افزودن» می‌توانید از کلیپ‌بورد، دوربین QR یا لینک اشتراک کانفیگ وارد کنید.</string>
+    <string name="servers_delay_failed">ناموفق</string>
+    <string name="servers_delay_untested">تست‌نشده</string>
+    <string name="servers_delete_cd">حذف سرور</string>
+    <string name="servers_share_cd">اشتراک‌گذاری کد QR</string>
+    <string name="servers_connect_cd">اتصال با این سرور</string>
+    <string name="servers_add_title">افزودن کانفیگ</string>
+    <string name="servers_import_clipboard">وارد کردن از کلیپ‌بورد</string>
+    <string name="servers_import_clipboard_desc">پشتیبانی از لینک تکی، چندخطی یا Base64</string>
+    <string name="servers_import_qr">اسکن کد QR با دوربین</string>
+    <string name="servers_import_qr_desc">اسکن آفلاین بدون ارسال داده</string>
+    <string name="servers_import_sub">افزودن لینک اشتراک</string>
+    <string name="servers_import_sub_desc">دریافت خودکار لیست سرورها از آدرس اینترنتی</string>
+    <string name="servers_import_manual">وارد کردن دستی لینک</string>
+    <string name="servers_manual_hint">vless:// یا vmess:// یا trojan:// یا ss://</string>
+    <string name="servers_manual_save">ذخیره کانفیگ</string>
+
+    <string name="subs_title">اشتراک‌ها</string>
+    <string name="subs_add">اشتراک جدید</string>
+    <string name="subs_update_all">بروزرسانی همه</string>
+    <string name="subs_empty_title">هیچ اشتراکی ثبت نشده</string>
+    <string name="subs_empty_body">آدرس اشتراک (Subscription URL) خود را اضافه کنید تا سرورها به‌صورت یکجا دریافت شوند.</string>
+    <string name="subs_name_label">نام اشتراک (اختیاری)</string>
+    <string name="subs_url_label">آدرس اشتراک (https://…)</string>
+    <string name="subs_save">ذخیره و دریافت</string>
+    <string name="subs_server_count">%1$d سرور</string>
+    <string name="subs_last_updated">آخرین بروزرسانی: %1$s</string>
+    <string name="subs_never_updated">هنوز بروزرسانی نشده</string>
+    <string name="subs_refresh_cd">بروزرسانی اشتراک</string>
+    <string name="subs_delete_cd">حذف اشتراک</string>
+    <string name="subs_delete_confirm_title">حذف اشتراک</string>
+    <string name="subs_delete_confirm_body">سرورهای دریافت‌شده از این اشتراک هم حذف شوند؟</string>
+    <string name="subs_delete_with_configs">حذف با سرورها</string>
+    <string name="subs_delete_only_sub">فقط حذف لینک</string>
+
+    <string name="privacy_title">حریم خصوصی و هسته</string>
+    <string name="privacy_body">هیچ ابزار آنالیتیکس، تبلیغات یا ارسال لاگ در نُد وجود ندارد. تمام کانفیگ‌ها و حافظه اپراتورها فقط روی همین دستگاه ذخیره می‌شوند.</string>
+    <string name="engine_label">موتور شبکه: Xray-core (AndroidLibXrayLite) + hev-socks5-tunnel</string>
+    <string name="core_version_label">نسخه هسته: %1$s</string>
+
+    <string name="qr_share_title">اشتراک‌گذاری کانفیگ</string>
+    <string name="qr_copy_link">کپی لینک</string>
+    <string name="qr_close">بستن</string>
+    <string name="qr_copied">لینک کانفیگ در کلیپ‌بورد کپی شد</string>
+    <string name="qr_scan_title">اسکن کد QR کانفیگ</string>
+    <string name="qr_scan_hint">کد QR را در کادر مقابل قرار دهید</string>
+    <string name="qr_camera_permission_needed">برای اسکن کد QR نیاز به دسترسی دوربین است.</string>
+    <string name="qr_camera_grant">اعطای دسترسی</string>
+    <string name="qr_invalid_code">کد QR اسکن‌شده کانفیگ معتبر نیست</string>
+
+    <string name="msg_imported_count">%1$d سرور با موفقیت اضافه شد</string>
+    <string name="msg_no_valid_configs">هیچ کانفیگ معتبری (VLESS/VMess/Trojan/SS) یافت نشد</string>
+    <string name="msg_clipboard_empty">کلیپ‌بورد خالی است</string>
+    <string name="msg_no_working_server">هیچ سروری پاسخ نداد</string>
+    <string name="msg_vpn_permission_denied">مجوز سرویس VPN داده نشد</string>
+    <string name="msg_invalid_url">لطفاً یک آدرس معتبر http یا https وارد کنید</string>
+    <string name="msg_sub_fetch_failed">خطا در دریافت اشتراک: %1$s</string>
+    <string name="msg_sub_updated">%1$d سرور از اشتراک دریافت شد</string>
+    <string name="msg_core_error">خطای هسته Xray: %1$s</string>
+
+    <string name="notif_channel_name">وضعیت اتصال نُد</string>
+    <string name="notif_channel_desc">نمایش وضعیت فعال بودن تونل VPN</string>
+    <string name="notif_title_connected">نُد متصل است</string>
+    <string name="notif_title_connecting">نُد در حال اتصال…</string>
+    <string name="notif_title_switching">نُد در حال تعویض سرور…</string>
+    <string name="notif_action_disconnect">قطع</string>
+</resources>

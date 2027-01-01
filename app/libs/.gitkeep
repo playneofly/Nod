@@ -1,0 +1,3 @@
+Place official native AARs here before building locally:
+- libv2ray.aar (from https://github.com/2dust/AndroidLibXrayLite/releases)
+- hev-socks5-tunnel.aar (from https://github.com/heiher/hev-socks5-tunnel/releases)

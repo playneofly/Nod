@@ -1,0 +1,118 @@
+name: Build Nod APK
+
+on:
+  push:
+    branches: [ main ]
+  pull_request:
+    branches: [ main ]
+  workflow_dispatch:
+    inputs:
+      xray_lib_tag:
+        description: "Release tag from 2dust/AndroidLibXrayLite (or 'latest')"
+        required: false
+        default: "latest"
+      hev_tunnel_tag:
+        description: "Release tag from heiher/hev-socks5-tunnel (or 'latest')"
+        required: false
+        default: "latest"
+
+permissions:
+  contents: read
+
+jobs:
+  build-apk:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up JDK 21
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "21"
+
+      - name: Set up Android SDK
+        uses: android-actions/setup-android@v3
+        with:
+          packages: "platform-tools platforms;android-36 build-tools;36.0.0"
+
+      - name: Set up Gradle 9.3.1
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: "9.3.1"
+
+      - name: Download libv2ray.aar from 2dust/AndroidLibXrayLite official releases
+        env:
+          XRAY_TAG: ${{ inputs.xray_lib_tag || 'latest' }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          mkdir -p app/libs
+          if [ "$XRAY_TAG" = "latest" ]; then
+            URL="https://github.com/2dust/AndroidLibXrayLite/releases/latest/download/libv2ray.aar"
+          else
+            URL="https://github.com/2dust/AndroidLibXrayLite/releases/download/${XRAY_TAG}/libv2ray.aar"
+          fi
+          echo "Downloading $URL ..."
+          curl -fSL --retry 3 --retry-delay 3 -o app/libs/libv2ray.aar "$URL"
+          test -s app/libs/libv2ray.aar
+          unzip -t app/libs/libv2ray.aar > /dev/null
+          ls -lh app/libs/libv2ray.aar
+
+      - name: Download hev-socks5-tunnel.aar from heiher/hev-socks5-tunnel official releases
+        env:
+          HEV_TAG: ${{ inputs.hev_tunnel_tag || 'latest' }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          mkdir -p app/libs
+          if [ "$HEV_TAG" = "latest" ]; then
+            API_URL="https://api.github.com/repos/heiher/hev-socks5-tunnel/releases/latest"
+          else
+            API_URL="https://api.github.com/repos/heiher/hev-socks5-tunnel/releases/tags/${HEV_TAG}"
+          fi
+          ASSET_URL=$(curl -fsSL \
+            -H "Authorization: Bearer ${GH_TOKEN}" \
+            -H "Accept: application/vnd.github+json" \
+            "$API_URL" \
+            | jq -r '.assets[] | select(.name | endswith(".aar")) | .browser_download_url' \
+            | head -n 1)
+          if [ -z "$ASSET_URL" ] || [ "$ASSET_URL" = "null" ]; then
+            echo "::error::Could not find .aar release asset in $API_URL"
+            exit 1
+          fi
+          echo "Downloading $ASSET_URL ..."
+          curl -fSL --retry 3 --retry-delay 3 -o app/libs/hev-socks5-tunnel.aar "$ASSET_URL"
+          test -s app/libs/hev-socks5-tunnel.aar
+          unzip -t app/libs/hev-socks5-tunnel.aar > /dev/null
+          ls -lh app/libs/hev-socks5-tunnel.aar
+
+      - name: Ensure debug keystore exists
+        run: |
+          if [ ! -f debug.keystore ]; then
+            keytool -genkeypair -v \
+              -keystore debug.keystore \
+              -storepass android \
+              -alias androiddebugkey \
+              -keypass android \
+              -keyalg RSA \
+              -keysize 2048 \
+              -validity 10000 \
+              -dname "CN=Android Debug,O=Android,C=US"
+          fi
+
+      - name: Run unit tests
+        run: gradle :app:testDebugUnitTest --stacktrace
+
+      - name: Build Debug APK
+        run: gradle :app:assembleDebug --stacktrace
+
+      - name: Upload APK artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: nod-debug-apk
+          path: app/build/outputs/apk/debug/app-debug.apk
+          if-no-files-found: error
