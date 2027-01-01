@@ -94,15 +94,14 @@ object WarpRegistrar {
             RegisterResult.Success(
                 WarpAccount(
                     deviceId = deviceId,
-                    privateKeyBase64 = keyPair.privateKeyBase64,
-                    publicKeyBase64 = keyPair.publicKeyBase64,
-                    peerPublicKeyBase64 = peerPub,
-                    clientIpv4 = addrV4,
-                    clientIpv6 = addrV6,
-                    endpointHost = peerHost.substringBeforeLast(":").takeIf { it != peerHost } ?: peerHost,
-                    endpointPort = peerHost.substringAfterLast(":", "2408").toIntOrNull() ?: 2408,
-                    clientIdReserved = reserved.joinToString(","),
-                    accessToken = token
+                    token = token,
+                    privateKey = keyPair.privateKeyBase64,
+                    publicKey = keyPair.publicKeyBase64,
+                    peerPublicKey = peerPub,
+                    addressV4 = addrV4,
+                    addressV6 = addrV6,
+                    endpoint = peerHost,
+                    reserved = reserved
                 )
             )
         } catch (e: Exception) {

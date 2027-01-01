@@ -30,7 +30,11 @@ data class BuildCoreCapabilities(
         EngineId.WARP -> EngineCapabilities(
             engineId = EngineId.WARP,
             availableInBuild = xrayAvailable && tun2SocksAvailable,
-            unsupportedReason = if (!xrayAvailable) "libv2ray.aar یافت نشد" else null,
+            unsupportedReason = when {
+                !xrayAvailable -> "libv2ray.aar یافت نشد"
+                !tun2SocksAvailable -> "hev-socks5-tunnel.aar یافت نشد"
+                else -> null
+            },
             supportedProtocols = setOf("WIREGUARD"),
             localSocksPort = 10808,
             localHttpPort = 10809
@@ -51,8 +55,8 @@ data class BuildCoreCapabilities(
             localSocksPort = 9050,
             localHttpPort = null
         )
-        EngineId.DNSTT -> EngineCapabilities(
-            engineId = EngineId.DNSTT,
+        EngineId.DNS_TUNNEL -> EngineCapabilities(
+            engineId = EngineId.DNS_TUNNEL,
             availableInBuild = dnsttBinaryAvailable && tun2SocksAvailable,
             unsupportedReason = if (!dnsttBinaryAvailable) "UNSUPPORTED_BY_CORE: باینری libdnstt.so در بیلد موجود نیست" else null,
             supportedProtocols = setOf("DNSTT"),

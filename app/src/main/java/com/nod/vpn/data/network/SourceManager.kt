@@ -53,7 +53,7 @@ class SourceManager(
 
     fun loadBundledSources(): List<SubscriptionEntity> = runCatching {
         val raw = context.assets.open("sources.json").bufferedReader(Charsets.UTF_8).use { it.readText() }
-        val items = json.decodeFromString(ListSerializer(BundledSourceItem.serializer()), raw)
+        val items = json.decodeFromString(BundledSourcesFile.serializer(), raw).sources
         items.mapNotNull { item ->
             if (!SubscriptionFetcher.isValidSubscriptionUrl(item.url)) return@mapNotNull null
             SubscriptionEntity(

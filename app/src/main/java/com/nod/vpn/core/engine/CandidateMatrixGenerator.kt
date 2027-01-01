@@ -133,7 +133,7 @@ class CandidateMatrixGenerator {
         )
 
         val engineOrder = settings.engineOrder.filter { it in settings.enabledEngines }
-        val maxServersInBeam = if (settings.dataSaverEnabled) 16 else 40
+        val maxServersInBeam = if (settings.dataSaver) 16 else 40
         val bestEdge = edges.firstOrNull { it.h2Reachable } ?: edges.firstOrNull()
 
         // Interleave families (Direct, CF-Edge, Fragment, WARP, Psiphon, Tor, DNS)
@@ -195,7 +195,7 @@ class CandidateMatrixGenerator {
                     }
                 }
                 EngineId.PSIPHON -> {
-                    val host = settings.psiphonManualIp.trim().ifBlank { "auto-cdn" }
+                    val host = settings.psiphonManualCdnIp.trim().ifBlank { "auto-cdn" }
                     val key = buildCanonicalKey(EngineId.PSIPHON, "psiphon", host, 443, settings.psiphonManualSni, "/", "tls", "tls")
                     tryAdd(
                         tier1,
@@ -232,21 +232,21 @@ class CandidateMatrixGenerator {
                         requiresAvailable = false // show honest UNSUPPORTED_BY_CORE in timeline
                     )
                 }
-                EngineId.DNSTT -> {
-                    if (settings.dnsttOptInEnabled && settings.dnsttDomain.isNotBlank()) {
+                EngineId.DNS_TUNNEL -> {
+                    if (settings.enableDnsTunnelOptIn && settings.dnsTunnelDomain.isNotBlank()) {
                         val key = buildCanonicalKey(
-                            EngineId.DNSTT, "dnstt", settings.dnsttResolver, 53,
-                            settings.dnsttDomain, "", "dns", "noise"
+                            EngineId.DNS_TUNNEL, "dnstt", settings.dnsTunnelResolver, 53,
+                            settings.dnsTunnelDomain, "", "dns", "noise"
                         )
                         tryAdd(
                             tier1,
                             CandidateTuple(
                                 canonicalKey = key,
-                                engineId = EngineId.DNSTT,
+                                engineId = EngineId.DNS_TUNNEL,
                                 protocol = "DNSTT",
-                                hostOrIp = settings.dnsttResolver,
+                                hostOrIp = settings.dnsTunnelResolver,
                                 port = 53,
-                                sni = settings.dnsttDomain,
+                                sni = settings.dnsTunnelDomain,
                                 pathTag = PathTag.DNS_TUNNEL,
                                 tier = SearchTier.TIER_1_BEAM,
                                 displayName = "تونل DNS (اضطراری)"
@@ -382,8 +382,9 @@ class CandidateMatrixGenerator {
         tier: SearchTier,
         fragmentProfileId: String?
     ): CandidateTuple {
-        val host = account.endpointHost
-        val port = account.endpointPort
+        val rawEndpoint = account.endpoint.trim()
+        val host = rawEndpoint.substringBeforeLast(":").trim('[', ']').ifBlank { "162.159.192.1" }
+        val port = rawEndpoint.substringAfterLast(":", "2408").toIntOrNull() ?: 2408
         val baseKey = buildCanonicalKey(EngineId.WARP, "WIREGUARD", host, port, "", "", "udp", "noise")
         val finalKey = if (fragmentProfileId != null) "$baseKey|frag=$fragmentProfileId" else baseKey
         return CandidateTuple(

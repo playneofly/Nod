@@ -192,7 +192,7 @@ fun SourcesScreen(
                     }
                     Text(
                         text = if (warpAccount != null) {
-                            "کلیدهای X25519 به‌صورت رمزنگاری‌شده (AES-256-GCM) ذخیره شده‌اند. Endpoint: ${warpAccount.endpointHost}:${warpAccount.endpointPort}"
+                            "کلیدهای X25519 به‌صورت رمزنگاری‌شده (AES-256-GCM) ذخیره شده‌اند. Endpoint: ${warpAccount.endpoint}"
                         } else {
                             "ثبت‌نام دستگاه رایگان روی سرور Cloudflare بدون نیاز به سرور شخصی. کلید خصوصی هرگز از دستگاه خارج نمی‌شود."
                         },
@@ -221,7 +221,7 @@ fun SourcesScreen(
 
         // Psiphon CDN override card
         item {
-            var psIp by remember(settings.psiphonManualIp) { mutableStateOf(settings.psiphonManualIp) }
+            var psIp by remember(settings.psiphonManualCdnIp) { mutableStateOf(settings.psiphonManualCdnIp) }
             var psSni by remember(settings.psiphonManualSni) { mutableStateOf(settings.psiphonManualSni) }
             Card(
                 modifier = Modifier.fillMaxWidth(),

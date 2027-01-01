@@ -92,7 +92,7 @@ class NodVpnService : VpnService() {
             ),
             EngineId.PSIPHON to PsiphonEngine(caps.engineCapability(EngineId.PSIPHON)),
             EngineId.TOR to TorEngine(caps.engineCapability(EngineId.TOR)),
-            EngineId.DNSTT to DnsTunnelEngine(caps.engineCapability(EngineId.DNSTT))
+            EngineId.DNS_TUNNEL to DnsTunnelEngine(caps.engineCapability(EngineId.DNS_TUNNEL))
         )
     }
 
@@ -206,7 +206,7 @@ class NodVpnService : VpnService() {
             capabilities = capsMap,
             requestedServerId = requestedServerId,
             excludedKeys = excludedKeys,
-            budgetCap = if (settings.dataSaverEnabled) 30 else 80
+            budgetCap = if (settings.dataSaver) 30 else 80
         )
 
         if (matrix.orderedInitial.isEmpty()) {
@@ -230,7 +230,7 @@ class NodVpnService : VpnService() {
             matrix = matrix,
             settings = settings,
             batteryPercent = readBatteryPercent(),
-            maxRetries = if (settings.dataSaverEnabled) 0 else 1
+            maxRetries = if (settings.dataSaver) 0 else 1
         )
 
         val winner = outcome.winner
@@ -400,7 +400,7 @@ class NodVpnService : VpnService() {
             )
             startSpeedMonitor()
             startHealthMonitor(tuple, operator)
-            if (settings.backgroundFasterSearch && !settings.dataSaverEnabled) {
+            if (settings.backgroundFasterSearch && !settings.dataSaver) {
                 startBackgroundTier2Search(tuple, operator)
             }
             true

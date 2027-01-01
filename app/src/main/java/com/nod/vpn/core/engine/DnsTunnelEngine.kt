@@ -15,7 +15,7 @@ class DnsTunnelEngine(
     override val capabilities: EngineCapabilities
 ) : ConnectionEngine {
 
-    override val id: EngineId = EngineId.DNSTT
+    override val id: EngineId = EngineId.DNS_TUNNEL
     override val displayNameFa: String = "تونل DNS (اضطراری)"
 
     private val _status = MutableStateFlow(
@@ -25,11 +25,11 @@ class DnsTunnelEngine(
 
     override suspend fun prepare(settings: NodSettings): Boolean {
         _status.value = if (capabilities.availableInBuild) EngineStatus.IDLE else EngineStatus.UNAVAILABLE
-        return capabilities.availableInBuild && settings.dnsttOptInEnabled
+        return capabilities.availableInBuild && settings.enableDnsTunnelOptIn
     }
 
     override suspend fun probe(tuple: CandidateTuple, settings: NodSettings, timeoutMs: Long): ProbeResult {
-        if (!settings.dnsttOptInEnabled) {
+        if (!settings.enableDnsTunnelOptIn) {
             return ProbeResult(tuple, false, failureReason = ProbeFailureReason.DISABLED_OPT_IN)
         }
         if (!capabilities.availableInBuild) {
@@ -40,7 +40,7 @@ class DnsTunnelEngine(
                 detail = "باینری libdnstt.so در این بیلد وجود ندارد"
             )
         }
-        if (settings.dnsttDomain.isBlank() || settings.dnsttResolver.isBlank()) {
+        if (settings.dnsTunnelDomain.isBlank() || settings.dnsTunnelResolver.isBlank()) {
             return ProbeResult(tuple, false, failureReason = ProbeFailureReason.MISSING_CONFIG)
         }
         return ProbeResult(tuple, false, failureReason = ProbeFailureReason.UNSUPPORTED_BY_CORE)
