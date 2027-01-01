@@ -114,7 +114,6 @@ private fun NodAppRoot(viewModel: NodViewModel) {
     val isRefreshingLocations by viewModel.isRefreshingSubs.collectAsStateWithLifecycle()
     val diagnosticProbes by viewModel.diagnosticProbes.collectAsStateWithLifecycle()
     val isProbingDiagnostics by viewModel.isProbingDiagnostics.collectAsStateWithLifecycle()
-    val preparationProgress by viewModel.preparationProgress.collectAsStateWithLifecycle()
     val tunnelPerformance by viewModel.tunnelPerformance.collectAsStateWithLifecycle()
     val isBenchmarkingPerformance by viewModel.isBenchmarkingPerformance.collectAsStateWithLifecycle()
 
@@ -258,11 +257,9 @@ private fun NodAppRoot(viewModel: NodViewModel) {
                                     isRefreshingLocations = isRefreshingLocations,
                                     selectedCountryCode = settings.selectedCountryCode,
                                     countryOptions = countryOptions,
-                                    preparationProgress = preparationProgress,
                                     onConnectClick = requestConnect,
                                     onSelectCountry = { code -> viewModel.selectCountry(code) },
-                                    onRefreshLocations = { viewModel.triggerDiscoveryNow() },
-                                    onPrepareServers = { viewModel.prepareAllServers() }
+                                    onRefreshLocations = { viewModel.triggerDiscoveryNow() }
                                 )
                                 NodTab.SETTINGS -> SettingsScreen(
                                     settings = settings,

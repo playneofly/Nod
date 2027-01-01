@@ -122,8 +122,65 @@ class NodVpnService : VpnService() {
             },
             onTelemetryUpdate = { telemetry ->
                 VpnStateHolder.update { it.copy(matrixTelemetry = telemetry) }
+            },
+            speedMeasureFn = { probeResult ->
+                measureCandidateThroughput(probeResult.tuple)
             }
         )
+    }
+
+    private suspend fun measureCandidateThroughput(tuple: CandidateTuple): Long {
+        val settings = settingsStore.settings.value
+        val dnsServers = SmartDnsManager.buildXrayDnsServers(settings.primaryDns, settings.secondaryDns)
+        return when (tuple.engineId) {
+            EngineId.XRAY -> {
+                val srv = tuple.serverId?.let { repository.getServerById(it) } ?: return 0L
+                val resolvedIp = if (tuple.overrideAddress.isNullOrBlank()) {
+                    coreBridge.resolveHostIp(srv.address)?.takeIf { it != srv.address }
+                } else {
+                    tuple.overrideAddress
+                }
+                coreBridge.measureThroughputForConfigJson(
+                    buildConfigForHttpPort = { httpPort ->
+                        XrayConfigBuilder.buildFullConfig(
+                            config = srv,
+                            options = com.nod.vpn.data.xray.XrayBuildOptions(
+                                routingProfile = settings.routingProfile,
+                                fragmentProfile = tuple.fragmentProfileId?.let(fragmentLookup),
+                                overrideAddress = resolvedIp,
+                                overrideSni = tuple.sni.takeIf { it.isNotBlank() },
+                                overrideFingerprint = tuple.fingerprint,
+                                dnsServers = dnsServers,
+                                localHttpPortOverride = httpPort,
+                                includeSocksInbound = false
+                            )
+                        )
+                    },
+                    timeoutMs = 2600
+                )
+            }
+            EngineId.WARP -> {
+                val account = settingsStore.loadWarpAccount() ?: return 0L
+                val rawHost = tuple.overrideAddress?.takeIf { it.isNotBlank() } ?: tuple.hostOrIp
+                val resolved = coreBridge.resolveHostIp(rawHost) ?: rawHost
+                val formatted = if (resolved.contains(":") && !resolved.startsWith("[")) "[$resolved]" else resolved
+                val endpoint = if (rawHost.isNotBlank() && tuple.port in 1..65535) "$formatted:${tuple.port}" else account.endpoint
+                coreBridge.measureThroughputForConfigJson(
+                    buildConfigForHttpPort = { httpPort ->
+                        XrayConfigBuilder.buildWarpConfig(
+                            account = account,
+                            routingProfile = settings.routingProfile,
+                            endpointOverride = endpoint,
+                            dnsServers = dnsServers,
+                            localHttpPortOverride = httpPort,
+                            includeSocksInbound = false
+                        )
+                    },
+                    timeoutMs = 2600
+                )
+            }
+            else -> 0L
+        }
     }
 
     private var networkCallbackRegistered = false
@@ -292,42 +349,6 @@ class NodVpnService : VpnService() {
             }
         }
 
-        // Step 5 (Workflow A): Automatic sequential server preparation BEFORE starting VPN tunnel
-        // If user already ran "آماده سازی سرور ها" within the 30-min cache window, this reuses cached READY servers immediately.
-        if (!isSwitchAttempt && requestedServerId == null) {
-            val prepOutcome = container.preparationEngine.prepareServersSequentially(
-                countryCodeFilter = targetCountry,
-                perServerTimeoutMs = 3000L,
-                maxCandidates = 24,
-                reuseFreshReadyWithinMs = com.nod.vpn.data.model.ServerConfigEntity.DEFAULT_READINESS_TTL_MS,
-                onStepProgress = { p ->
-                    if (p.isPreparing) {
-                        VpnStateHolder.update { cur ->
-                            cur.copy(
-                                phase = VpnPhase.TESTING,
-                                statusText = p.progressMessageFa ?: "در حال آماده سازی سرورها…",
-                                preparationProgressText = p.progressMessageFa,
-                                testedCount = p.currentIndex,
-                                totalToTest = p.totalCount
-                            )
-                        }
-                    }
-                }
-            )
-            if (manualDisconnect) return
-            servers = repository.getAllServers()
-            val summaryNote = prepOutcome.summaryCountersFa
-            if (summaryNote != null) {
-                VpnStateHolder.update { it.copy(preparationProgressText = summaryNote) }
-            }
-        }
-
-        val nowMs = System.currentTimeMillis()
-        val readyServers = servers.filter {
-            it.isUsable && it.effectiveReadiness(nowMs) == ServerReadinessState.READY
-        }
-        val candidateServers = if (requestedServerId != null) servers else readyServers
-
         val memory = repository.getTopWorkingTuples(operator.key)
         val edges = repository.getBestEdgesForOperator(operator.key)
         val capsMap = engines.mapValues { it.value.capabilities }
@@ -344,7 +365,7 @@ class NodVpnService : VpnService() {
         }
 
         val matrix = matrixGenerator.generateInitialMatrix(
-            servers = candidateServers,
+            servers = servers,
             memory = memory,
             edges = edges,
             settings = settings,
@@ -352,7 +373,7 @@ class NodVpnService : VpnService() {
             capabilities = capsMap,
             requestedServerId = requestedServerId,
             excludedKeys = excludedKeys,
-            budgetCap = if (settings.dataSaver) 30 else 80
+            budgetCap = if (settings.dataSaver) 28 else 64
         )
 
         if (matrix.orderedInitial.isEmpty()) {
@@ -360,7 +381,7 @@ class NodVpnService : VpnService() {
                 val cInfo = EndpointIntelligence.countryByCode(targetCountry)
                 val label = cInfo?.let { "${it.flag} ${it.nameFa}" } ?: targetCountry
                 failAndStop(
-                    "در حال حاضر سرور آماده‌ای برای $label در دسترس نیست. حالت «خودکار» را انتخاب کنید یا دوباره آماده سازی را بزنید."
+                    "در حال حاضر مسیری برای $label در دسترس نیست. حالت «خودکار» را انتخاب کنید یا لحظه‌ای دیگر دوباره تلاش کنید."
                 )
                 return
             }
@@ -598,7 +619,6 @@ class NodVpnService : VpnService() {
                     connectedAtEpochMs = connectedNow,
                     failoverCount = failoverCount,
                     errorMessage = null,
-                    preparationProgressText = null,
                     coreVersion = container.coreCapabilities.xrayVersion
                 )
             }

@@ -232,6 +232,5 @@ data class VpnRuntimeState(
     val exitCountryNameFa: String? = null,
     val exitCountryFlag: String? = null,
     val pathsTimeline: List<com.nod.vpn.core.engine.PathTimelineEntry> = emptyList(),
-    val matrixTelemetry: com.nod.vpn.core.engine.MatrixTelemetry = com.nod.vpn.core.engine.MatrixTelemetry(),
-    val preparationProgressText: String? = null
+    val matrixTelemetry: com.nod.vpn.core.engine.MatrixTelemetry = com.nod.vpn.core.engine.MatrixTelemetry()
 )

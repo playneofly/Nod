@@ -18,7 +18,6 @@ import com.nod.vpn.core.discovery.DiscoveryStatus
 import com.nod.vpn.core.engine.BuildCoreCapabilities
 import com.nod.vpn.core.engine.EngineCapabilityRegistry
 import com.nod.vpn.core.engine.EngineRegistryEntry
-import com.nod.vpn.core.engine.PreparationProgressState
 import com.nod.vpn.core.intelligence.AUTO_COUNTRY_CODE
 import com.nod.vpn.core.intelligence.CatalogSummary
 import com.nod.vpn.core.intelligence.CountryOption
@@ -153,8 +152,6 @@ class NodViewModel(application: Application) : AndroidViewModel(application) {
     private val _isProbingDiagnostics = MutableStateFlow(false)
     val isProbingDiagnostics: StateFlow<Boolean> = _isProbingDiagnostics.asStateFlow()
 
-    val preparationProgress: StateFlow<PreparationProgressState> = container.preparationEngine.progress
-
     private val _tunnelPerformance = MutableStateFlow<TunnelPerformanceReport?>(null)
     val tunnelPerformance: StateFlow<TunnelPerformanceReport?> = _tunnelPerformance.asStateFlow()
 
@@ -165,7 +162,6 @@ class NodViewModel(application: Application) : AndroidViewModel(application) {
     val messages: SharedFlow<String> = _messages.asSharedFlow()
 
     private var edgeScanJob: Job? = null
-    private var prepareJob: Job? = null
 
     fun refreshOperator() {
         _currentOperator.value = OperatorDetector.detectCurrent(app)
@@ -195,33 +191,6 @@ class NodViewModel(application: Application) : AndroidViewModel(application) {
                 discoveryEngine.runFullDiscovery(useLocalTunnelProxy = false, validateTopLimit = 8)
             }
             _isRefreshingSubs.value = false
-        }
-    }
-
-    /**
-     * Workflow B: Manual server preparation ("آماده سازی سرور ها").
-     * Runs sequentially across configured servers without starting a VPN tunnel
-     * and without interrupting any active VPN connection.
-     */
-    fun prepareAllServers() {
-        if (preparationProgress.value.isPreparing || prepareJob?.isActive == true) return
-        prepareJob = viewModelScope.launch {
-            if (repository.getAllServers().isEmpty()) {
-                val useTunnel = vpnState.value.phase == VpnPhase.CONNECTED
-                runCatching {
-                    discoveryEngine.runFullDiscovery(useLocalTunnelProxy = useTunnel, validateTopLimit = 10)
-                }
-            }
-            val result = container.preparationEngine.prepareServersSequentially(
-                countryCodeFilter = null,
-                perServerTimeoutMs = 3000L,
-                maxCandidates = 40,
-                reuseFreshReadyWithinMs = 0L
-            )
-            val summary = result.summaryCountersFa ?: result.errorSummary
-            if (!summary.isNullOrBlank()) {
-                emitMessage(summary)
-            }
         }
     }
 

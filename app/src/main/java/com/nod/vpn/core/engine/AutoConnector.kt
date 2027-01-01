@@ -9,6 +9,9 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.withTimeoutOrNull
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicInteger
 
@@ -31,7 +34,8 @@ data class OrchestrationOutcome(
 class AutoConnector(
     private val engines: Map<EngineId, ConnectionEngine>,
     private val onTimelineUpdate: (List<PathTimelineEntry>) -> Unit = {},
-    private val onTelemetryUpdate: (MatrixTelemetry) -> Unit = {}
+    private val onTelemetryUpdate: (MatrixTelemetry) -> Unit = {},
+    private val speedMeasureFn: (suspend (ProbeResult) -> Long)? = null
 ) {
 
     suspend fun findFirstWorking(
@@ -243,14 +247,50 @@ class AutoConnector(
 
         val first = firstWinnerSignal.await()
         if (first != null && !isTier0 && batch.size > 1 && remaining.get() > 0) {
-            // Brief 220ms race window so a slightly slower-starting low-overhead node (e.g. Hysteria2/Reality)
-            // can outscore a congested first responder without delaying connection UX.
-            delay(220L)
+            // Brief window (up to 900ms) to collect up to 3 passing candidates for real-speed comparison
+            val deadline = System.currentTimeMillis() + 900L
+            while (System.currentTimeMillis() < deadline && winners.size < 3 && remaining.get() > 0) {
+                delay(90L)
+            }
         }
         jobs.forEach { it.cancel() }
-        synchronized(winners) {
-            winners.minByOrNull { compositeRankPenalty(it) } ?: first
+        val collectedWinners = synchronized(winners) { winners.toList() }
+        if (collectedWinners.isEmpty()) return@coroutineScope first
+        if (collectedWinners.size == 1 || speedMeasureFn == null || settings.dataSaver) {
+            return@coroutineScope collectedWinners.minByOrNull { compositeRankPenalty(it) } ?: first
         }
+
+        // Stage 2: Measure real download throughput in parallel across top 3 diverse winners
+        val topCandidates = selectDiverseTopWinners(collectedWinners, limit = 3)
+        val measured = withTimeoutOrNull(3200L) {
+            topCandidates.map { candidate ->
+                async(Dispatchers.IO) {
+                    val bps = runCatching { speedMeasureFn.invoke(candidate) }.getOrDefault(0L)
+                    candidate to bps
+                }
+            }.awaitAll()
+        }
+        val fastestByThroughput = measured
+            ?.filter { it.second > 0L }
+            ?.maxByOrNull { it.second }
+            ?.first
+
+        fastestByThroughput ?: collectedWinners.minByOrNull { compositeRankPenalty(it) } ?: first
+    }
+
+    private fun selectDiverseTopWinners(winners: List<ProbeResult>, limit: Int): List<ProbeResult> {
+        val sorted = winners.sortedBy { compositeRankPenalty(it) }
+        val picked = mutableListOf<ProbeResult>()
+        val seenEngines = mutableSetOf<EngineId>()
+        for (w in sorted) {
+            if (picked.size >= limit) break
+            if (seenEngines.add(w.tuple.engineId)) picked.add(w)
+        }
+        for (w in sorted) {
+            if (picked.size >= limit) break
+            if (w !in picked) picked.add(w)
+        }
+        return picked
     }
 
     private fun compositeRankPenalty(res: ProbeResult): Long {

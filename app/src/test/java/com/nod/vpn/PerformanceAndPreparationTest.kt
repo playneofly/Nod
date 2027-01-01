@@ -3,28 +3,38 @@ package com.nod.vpn
 import com.nod.vpn.core.diagnostics.BottleneckType
 import com.nod.vpn.core.diagnostics.DestinationCheckResult
 import com.nod.vpn.core.diagnostics.PerformanceDiagnosticEngine
+import com.nod.vpn.core.engine.AutoConnector
 import com.nod.vpn.core.engine.CandidateMatrixGenerator
+import com.nod.vpn.core.engine.CandidateTuple
+import com.nod.vpn.core.engine.ConnectionEngine
 import com.nod.vpn.core.engine.EngineCapabilities
-import com.nod.vpn.core.engine.PreparationProgressState
+import com.nod.vpn.core.engine.EngineStatus
+import com.nod.vpn.core.engine.ProbeResult
+import com.nod.vpn.core.engine.SearchTier
 import com.nod.vpn.core.evaluation.EvaluationMetrics
 import com.nod.vpn.core.evaluation.ServerEvaluationEngine
 import com.nod.vpn.core.network.SmartDnsManager
+import com.nod.vpn.data.model.NetworkPathMemoryEntity
 import com.nod.vpn.data.model.Protocol
 import com.nod.vpn.data.model.ServerConfigEntity
-import com.nod.vpn.data.model.ServerReadinessState
 import com.nod.vpn.data.settings.EngineId
 import com.nod.vpn.data.settings.NodSettings
 import com.nod.vpn.data.settings.WarpAccount
 import com.nod.vpn.data.xray.XrayBuildOptions
 import com.nod.vpn.data.xray.XrayConfigBuilder
 import com.nod.vpn.vpn.Tun2SocksBridge
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.int
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -39,7 +49,7 @@ class PerformanceAndPreparationTest {
     )
 
     @Test
-    fun xrayConfigUsesAsIsRoutingIpv4DnsAndBlocksUdp443ForTcpProxies() {
+    fun xrayConfigUsesAsIsRoutingIpv4DnsBufferPolicyAndBlocksUdp443ForTcpProxies() {
         val vless = ServerConfigEntity(
             id = 1L,
             name = "DE Fast",
@@ -71,10 +81,41 @@ class PerformanceAndPreparationTest {
         assertEquals("UseIPv4", dns["queryStrategy"]!!.jsonPrimitive.content)
         assertEquals("false", dns["disableCache"]!!.jsonPrimitive.content)
         assertTrue(dns["servers"]!!.jsonArray.isNotEmpty())
+
+        val policyLevel0 = root["policy"]!!.jsonObject["levels"]!!.jsonObject["0"]!!.jsonObject
+        assertEquals(4096, policyLevel0["bufferSize"]!!.jsonPrimitive.int)
     }
 
     @Test
-    fun warpConfigPreservesUdp443AndUsesLowOverheadMtu() {
+    fun ephemeralHttpOnlyConfigExcludesSocksAndBindsCustomHttpPort() {
+        val vless = ServerConfigEntity(
+            id = 2L,
+            name = "NL Speed",
+            protocol = Protocol.VLESS.name,
+            address = "5.6.7.8",
+            port = 443,
+            rawUri = "vless://11111111-1111-1111-1111-111111111111@5.6.7.8:443?security=tls&type=ws#NL",
+            transport = "ws",
+            security = "tls",
+            sni = "nl.example.com"
+        )
+        val raw = XrayConfigBuilder.buildFullConfig(
+            config = vless,
+            options = XrayBuildOptions(
+                localHttpPortOverride = 45678,
+                includeSocksInbound = false
+            )
+        )
+        val root = Json.parseToJsonElement(raw).jsonObject
+        val inbounds = root["inbounds"]!!.jsonArray
+        assertEquals(1, inbounds.size)
+        val httpInbound = inbounds.first().jsonObject
+        assertEquals("http", httpInbound["protocol"]!!.jsonPrimitive.content)
+        assertEquals(45678, httpInbound["port"]!!.jsonPrimitive.int)
+    }
+
+    @Test
+    fun warpConfigPreservesUdp443AndUsesStandard1500TunMtu() {
         val warp = WarpAccount(
             deviceId = "d",
             token = "t",
@@ -98,11 +139,11 @@ class PerformanceAndPreparationTest {
                 obj["outboundTag"]?.jsonPrimitive?.content == "block"
         }
         assertFalse("WARP over WireGuard/UDP must not block UDP/443", blocksUdp443)
-        assertTrue(Tun2SocksBridge.TUN_MTU >= 4096)
+        assertEquals(1500, Tun2SocksBridge.TUN_MTU)
     }
 
     @Test
-    fun smartDnsManagerHandlesNumericIpsAndUserDnsOrdering() = runBlocking {
+    fun smartDnsManagerPrioritizesDohBeforeFallbackIps() = runBlocking {
         SmartDnsManager.clearCache()
         val ipRes = SmartDnsManager.resolveHost("104.16.132.229")
         assertTrue(ipRes.success)
@@ -110,68 +151,81 @@ class PerformanceAndPreparationTest {
         assertEquals(0L, ipRes.latencyMs)
 
         val servers = SmartDnsManager.buildXrayDnsServers("9.9.9.9", "1.0.0.1")
-        assertEquals("tcp://9.9.9.9", servers[0])
-        assertEquals("tcp://1.0.0.1", servers[1])
-        assertTrue(servers.any { it.startsWith("https://") })
+        assertEquals("https://1.1.1.1/dns-query", servers[0])
+        assertEquals("https://8.8.8.8/dns-query", servers[1])
+        assertTrue(servers.contains("9.9.9.9"))
+        assertTrue(servers.contains("1.0.0.1"))
     }
 
     @Test
-    fun readinessExpirationTtlMarksStaleReadyAsNeedsRecheck() {
-        val now = 1_700_000_000_000L
-        val freshReady = ServerConfigEntity(
-            name = "DE-1",
-            protocol = Protocol.VLESS.name,
-            address = "1.1.1.1",
-            port = 443,
-            rawUri = "vless://a@1.1.1.1:443#DE1",
-            readinessState = ServerReadinessState.READY.name,
-            lastPreparedAt = now - 5L * 60_000L
-        )
-        assertEquals(ServerReadinessState.READY, freshReady.effectiveReadiness(now))
-
-        val expiredReady = freshReady.copy(lastPreparedAt = now - 45L * 60_000L)
-        assertEquals(ServerReadinessState.NEEDS_RECHECK, expiredReady.effectiveReadiness(now))
-
-        val failed = freshReady.copy(readinessState = ServerReadinessState.FAILED.name)
-        assertEquals(ServerReadinessState.FAILED, failed.effectiveReadiness(now))
-    }
-
-    @Test
-    fun candidateMatrixRanksReadyServersBeforeRecheckAndFailed() {
-        val now = System.currentTimeMillis()
-        val failedSrv = ServerConfigEntity(
-            id = 1L, name = "DE-Failed", protocol = Protocol.VLESS.name,
+    fun candidateMatrixRejectsSlowRelayFromTier0MemoryAndRanksFastServerHigher() {
+        val slowSrv = ServerConfigEntity(
+            id = 1L, name = "DE-Slow", protocol = Protocol.VLESS.name,
             address = "1.1.1.1", port = 443, rawUri = "vless://1@1.1.1.1:443#DE1",
-            readinessState = ServerReadinessState.FAILED.name,
-            lastPreparedAt = now,
-            lastDelayMs = 40L
+            lastDelayMs = 95L,
+            downloadBps = 30_000L, // congested relay
+            successCount = 2
         )
-        val recheckSrv = ServerConfigEntity(
-            id = 2L, name = "DE-Recheck", protocol = Protocol.VLESS.name,
+        val fastSrv = ServerConfigEntity(
+            id = 2L, name = "DE-Fast", protocol = Protocol.VLESS.name,
             address = "2.2.2.2", port = 443, rawUri = "vless://2@2.2.2.2:443#DE2",
-            readinessState = ServerReadinessState.NEEDS_RECHECK.name
-        )
-        val readySrv = ServerConfigEntity(
-            id = 3L, name = "DE-Ready", protocol = Protocol.VLESS.name,
-            address = "3.3.3.3", port = 443, rawUri = "vless://3@3.3.3.3:443#DE3",
-            readinessState = ServerReadinessState.READY.name,
-            lastPreparedAt = now,
             lastDelayMs = 110L,
-            downloadBps = 900_000L,
+            downloadBps = 1_500_000L,
             successCount = 3
+        )
+        val mem = listOf(
+            NetworkPathMemoryEntity("op_1", "k1", EngineId.XRAY.name, serverId = 1L, displayName = "DE-Slow", delayMs = 95L, successCount = 2),
+            NetworkPathMemoryEntity("op_1", "k2", EngineId.XRAY.name, serverId = 2L, displayName = "DE-Fast", delayMs = 110L, successCount = 3)
         )
 
         val gen = CandidateMatrixGenerator()
         val snapshot = gen.generateInitialMatrix(
-            servers = listOf(failedSrv, recheckSrv, readySrv),
-            memory = emptyList(),
+            servers = listOf(slowSrv, fastSrv),
+            memory = mem,
             edges = emptyList(),
             settings = NodSettings(),
             warpAccount = null,
             capabilities = caps
         )
-        val xrayIds = snapshot.tier1.filter { it.engineId == EngineId.XRAY && it.fragmentProfileId == null }.map { it.serverId }
-        assertEquals(3L, xrayIds.first())
+        assertEquals(listOf(2L), snapshot.tier0.map { it.serverId })
+        assertTrue(snapshot.tier1.any { it.serverId == 1L })
+    }
+
+    @Test
+    fun autoConnectorPicksHigherRealBandwidthWinnerOverLowLatency204Relay() = runBlocking {
+        val lowLatencySlow = CandidateTuple("slow204", EngineId.XRAY, "VLESS", "1.1.1.1", 443, displayName = "Slow204")
+        val fastBandwidth = CandidateTuple("fastBw", EngineId.XRAY, "VLESS", "2.2.2.2", 443, displayName = "FastBw")
+        val engine = object : ConnectionEngine {
+            override val id: EngineId = EngineId.XRAY
+            override val displayNameFa: String = "Xray"
+            override val status: StateFlow<EngineStatus> = MutableStateFlow(EngineStatus.IDLE)
+            override val capabilities = EngineCapabilities(EngineId.XRAY, availableInBuild = true)
+            override suspend fun prepare(settings: NodSettings): Boolean = true
+            override suspend fun probe(tuple: CandidateTuple, settings: NodSettings, timeoutMs: Long): ProbeResult {
+                return if (tuple.canonicalKey == "slow204") {
+                    delay(20)
+                    ProbeResult(tuple, true, delayMs = 90L)
+                } else {
+                    delay(60)
+                    ProbeResult(tuple, true, delayMs = 180L)
+                }
+            }
+            override suspend fun start(tuple: CandidateTuple, settings: NodSettings): Boolean = true
+            override suspend fun stop() = Unit
+        }
+        val connector = AutoConnector(
+            engines = mapOf(EngineId.XRAY to engine),
+            speedMeasureFn = { res ->
+                if (res.tuple.canonicalKey == "slow204") 25_000L else 1_800_000L
+            }
+        )
+        val outcome = connector.findFirstWorking(
+            matrix = CandidateMatrixGenerator.MatrixSnapshot(emptyList(), listOf(lowLatencySlow, fastBandwidth), totalRaw = 2, prunedCount = 0),
+            settings = NodSettings(),
+            maxRetries = 0
+        )
+        assertNotNull(outcome.winner)
+        assertEquals("fastBw", outcome.winner!!.tuple.canonicalKey)
     }
 
     @Test
@@ -231,22 +285,5 @@ class PerformanceAndPreparationTest {
             BottleneckType.PARTIAL_DESTINATION_BLOCK,
             PerformanceDiagnosticEngine.diagnoseBottleneck(200L, 1_200_000L, 400_000L, 0f, partial)
         )
-    }
-
-    @Test
-    fun preparationProgressFormatsExpectedPersianLabels() {
-        val active = PreparationProgressState(isPreparing = true, currentIndex = 3, totalCount = 7)
-        assertEquals("در حال آماده سازی سرور 3 از 7", active.progressMessageFa)
-
-        val done = PreparationProgressState(
-            isPreparing = false,
-            currentIndex = 7,
-            totalCount = 7,
-            readyCount = 5,
-            failedCount = 2,
-            finished = true
-        )
-        assertEquals("آماده سازی تمام شد", done.progressMessageFa)
-        assertEquals("5 سرور آماده • 2 سرور در دسترس نیستند", done.summaryCountersFa)
     }
 }

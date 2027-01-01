@@ -33,7 +33,9 @@ data class XrayBuildOptions(
     val overrideFingerprint: String? = null,
     val dialerProxyTag: String? = null,
     val dnsServers: List<String> = emptyList(),
-    val blockUdp443: Boolean? = null
+    val blockUdp443: Boolean? = null,
+    val localHttpPortOverride: Int? = null,
+    val includeSocksInbound: Boolean = true
 )
 
 object XrayConfigBuilder {
@@ -73,7 +75,9 @@ object XrayConfigBuilder {
             outbounds = outbounds,
             routingProfile = options.routingProfile,
             dnsServers = options.dnsServers,
-            blockUdp443 = shouldBlockUdp443
+            blockUdp443 = shouldBlockUdp443,
+            httpPort = options.localHttpPortOverride ?: LOCAL_HTTP_PORT,
+            includeSocksInbound = options.includeSocksInbound
         )
     }
 
@@ -153,7 +157,9 @@ object XrayConfigBuilder {
         routingProfile: RoutingProfile = RoutingProfile.IRAN_DIRECT,
         fragmentProfile: FragmentProfile? = null,
         endpointOverride: String? = null,
-        dnsServers: List<String> = emptyList()
+        dnsServers: List<String> = emptyList(),
+        localHttpPortOverride: Int? = null,
+        includeSocksInbound: Boolean = true
     ): String {
         val outbounds = mutableListOf<JsonObject>()
         outbounds.add(buildWarpOutbound(account, endpointOverride))
@@ -165,7 +171,9 @@ object XrayConfigBuilder {
             outbounds = outbounds,
             routingProfile = routingProfile,
             dnsServers = dnsServers,
-            blockUdp443 = false
+            blockUdp443 = false,
+            httpPort = localHttpPortOverride ?: LOCAL_HTTP_PORT,
+            includeSocksInbound = includeSocksInbound
         )
     }
 
@@ -234,38 +242,53 @@ object XrayConfigBuilder {
         outbounds: List<JsonObject>,
         routingProfile: RoutingProfile,
         dnsServers: List<String> = emptyList(),
-        blockUdp443: Boolean = false
+        blockUdp443: Boolean = false,
+        httpPort: Int = LOCAL_HTTP_PORT,
+        includeSocksInbound: Boolean = true
     ): String {
         val resolvedDns = dnsServers.ifEmpty {
-            listOf("tcp://1.1.1.1", "tcp://8.8.8.8", "https://1.1.1.1/dns-query", "https://dns.google/dns-query")
+            listOf("https://1.1.1.1/dns-query", "https://8.8.8.8/dns-query", "1.1.1.1", "8.8.8.8")
         }
         val root = buildJsonObject {
             put("log", buildJsonObject {
                 put("loglevel", "none")
             })
-            put("inbounds", buildJsonArray {
-                add(buildJsonObject {
-                    put("tag", "socks")
-                    put("port", LOCAL_SOCKS_PORT)
-                    put("listen", LOCAL_SOCKS_HOST)
-                    put("protocol", "socks")
-                    put("sniffing", buildJsonObject {
-                        put("enabled", true)
-                        put("destOverride", buildJsonArray {
-                            add(JsonPrimitive("http"))
-                            add(JsonPrimitive("tls"))
-                            add(JsonPrimitive("quic"))
-                        })
-                        put("routeOnly", true)
-                    })
-                    put("settings", buildJsonObject {
-                        put("auth", "noauth")
-                        put("udp", true)
+            put("policy", buildJsonObject {
+                put("levels", buildJsonObject {
+                    put("0", buildJsonObject {
+                        put("handshake", 4)
+                        put("connIdle", 180)
+                        put("uplinkOnly", 1)
+                        put("downlinkOnly", 2)
+                        put("bufferSize", 4096)
                     })
                 })
+            })
+            put("inbounds", buildJsonArray {
+                if (includeSocksInbound) {
+                    add(buildJsonObject {
+                        put("tag", "socks")
+                        put("port", LOCAL_SOCKS_PORT)
+                        put("listen", LOCAL_SOCKS_HOST)
+                        put("protocol", "socks")
+                        put("sniffing", buildJsonObject {
+                            put("enabled", true)
+                            put("destOverride", buildJsonArray {
+                                add(JsonPrimitive("http"))
+                                add(JsonPrimitive("tls"))
+                                add(JsonPrimitive("quic"))
+                            })
+                            put("routeOnly", true)
+                        })
+                        put("settings", buildJsonObject {
+                            put("auth", "noauth")
+                            put("udp", true)
+                        })
+                    })
+                }
                 add(buildJsonObject {
                     put("tag", "http")
-                    put("port", LOCAL_HTTP_PORT)
+                    put("port", httpPort)
                     put("listen", LOCAL_SOCKS_HOST)
                     put("protocol", "http")
                     put("settings", buildJsonObject {
@@ -801,7 +824,6 @@ object XrayConfigBuilder {
             }
 
             put("sockopt", buildJsonObject {
-                put("tcpFastOpen", true)
                 put("tcpKeepAliveInterval", 30)
                 put("tcpNoDelay", true)
                 if (!options.dialerProxyTag.isNullOrBlank()) {

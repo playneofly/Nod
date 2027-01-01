@@ -30,7 +30,6 @@ import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.ExpandMore
 import androidx.compose.material.icons.rounded.Public
 import androidx.compose.material.icons.rounded.Refresh
-import androidx.compose.material.icons.rounded.Sync
 import androidx.compose.material.icons.rounded.Timer
 import androidx.compose.material.icons.rounded.VerifiedUser
 import androidx.compose.material.icons.rounded.Wifi
@@ -41,7 +40,6 @@ import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
-import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Surface
@@ -68,7 +66,6 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.nod.vpn.R
 import com.nod.vpn.core.diagnostics.DiagnosticCause
-import com.nod.vpn.core.engine.PreparationProgressState
 import com.nod.vpn.core.intelligence.AUTO_COUNTRY_CODE
 import com.nod.vpn.core.intelligence.CountryOption
 import com.nod.vpn.core.intelligence.EndpointIntelligence
@@ -84,7 +81,7 @@ import kotlinx.coroutines.delay
 
 /**
  * Clean, zero-config, Geph-style Home Screen:
- * One Connect button + Country picker + Server Preparation + Real verified Exit IP & speed.
+ * One Connect button + Country picker + Real verified Exit IP & speed.
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -94,11 +91,9 @@ fun HomeScreen(
     isRefreshingLocations: Boolean,
     selectedCountryCode: String,
     countryOptions: List<CountryOption>,
-    preparationProgress: PreparationProgressState = PreparationProgressState(),
     onConnectClick: () -> Unit,
     onSelectCountry: (String) -> Unit,
-    onRefreshLocations: () -> Unit,
-    onPrepareServers: () -> Unit = {}
+    onRefreshLocations: () -> Unit
 ) {
     val scheme = MaterialTheme.colorScheme
     var showCountrySheet by remember { mutableStateOf(false) }
@@ -322,74 +317,6 @@ fun HomeScreen(
                 }
             }
 
-            Spacer(modifier = Modifier.height(10.dp))
-
-            // Manual Server Preparation trigger & live readiness summary card
-            Surface(
-                shape = RoundedCornerShape(16.dp),
-                color = scheme.surface,
-                border = BorderStroke(
-                    width = 1.dp,
-                    color = if (preparationProgress.isPreparing) scheme.primary.copy(alpha = 0.55f) else scheme.outlineVariant
-                ),
-                modifier = Modifier.fillMaxWidth()
-            ) {
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 14.dp, vertical = 10.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(
-                                text = preparationProgress.progressMessageFa ?: "بررسی سلامت و آماده سازی سرورها",
-                                style = MaterialTheme.typography.titleSmall,
-                                fontWeight = FontWeight.SemiBold,
-                                color = if (preparationProgress.isPreparing) scheme.primary else scheme.onSurface,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                            val subText = preparationProgress.summaryCountersFa
-                                ?: preparationProgress.errorSummary
-                                ?: if (preparationProgress.isPreparing && preparationProgress.currentServerName.isNotBlank()) {
-                                    preparationProgress.currentServerName
-                                } else {
-                                    "تست DNS، TCP و پروتکل بدون قطع اتصال فعلی"
-                                }
-                            Text(
-                                text = subText,
-                                style = MaterialTheme.typography.labelSmall,
-                                color = scheme.onSurfaceVariant,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                        }
-                        Spacer(modifier = Modifier.width(10.dp))
-                        PrepareServersPillButton(
-                            isPreparing = preparationProgress.isPreparing,
-                            onClick = onPrepareServers,
-                            testTag = "home_prepare_servers_button"
-                        )
-                    }
-                    if (preparationProgress.isPreparing && preparationProgress.totalCount > 0) {
-                        LinearProgressIndicator(
-                            progress = {
-                                (preparationProgress.currentIndex.toFloat() / preparationProgress.totalCount.toFloat())
-                                    .coerceIn(0f, 1f)
-                            },
-                            modifier = Modifier.fillMaxWidth(),
-                            color = scheme.primary,
-                            trackColor = scheme.surfaceVariant
-                        )
-                    }
-                }
-            }
-
             // Connected state: Real verified Exit IP + Latency + Speed card
             AnimatedVisibility(
                 visible = vpnState.phase == VpnPhase.CONNECTED,
@@ -549,22 +476,14 @@ fun HomeScreen(
             ) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Text(
                         text = "انتخاب کشور",
                         style = MaterialTheme.typography.titleLarge,
                         fontWeight = FontWeight.Bold,
-                        color = scheme.onSurface,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                    Spacer(modifier = Modifier.weight(1f))
-                    PrepareServersPillButton(
-                        isPreparing = preparationProgress.isPreparing,
-                        onClick = onPrepareServers,
-                        testTag = "country_sheet_prepare_servers_button"
+                        color = scheme.onSurface
                     )
                     IconButton(
                         onClick = onRefreshLocations,
@@ -579,46 +498,6 @@ fun HomeScreen(
                                 contentDescription = "به‌روزرسانی کشورها",
                                 tint = scheme.primary
                             )
-                        }
-                    }
-                }
-
-                if (preparationProgress.isPreparing || preparationProgress.finished) {
-                    Surface(
-                        shape = RoundedCornerShape(12.dp),
-                        color = scheme.primary.copy(alpha = 0.10f),
-                        border = BorderStroke(1.dp, scheme.primary.copy(alpha = 0.30f)),
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        Column(
-                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
-                            verticalArrangement = Arrangement.spacedBy(6.dp)
-                        ) {
-                            Text(
-                                text = preparationProgress.progressMessageFa ?: "آماده سازی",
-                                style = MaterialTheme.typography.labelMedium,
-                                fontWeight = FontWeight.SemiBold,
-                                color = scheme.primary
-                            )
-                            val detailLine = preparationProgress.summaryCountersFa ?: preparationProgress.errorSummary
-                            if (!detailLine.isNullOrBlank()) {
-                                Text(
-                                    text = detailLine,
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = scheme.onSurfaceVariant
-                                )
-                            }
-                            if (preparationProgress.isPreparing && preparationProgress.totalCount > 0) {
-                                LinearProgressIndicator(
-                                    progress = {
-                                        (preparationProgress.currentIndex.toFloat() / preparationProgress.totalCount.toFloat())
-                                            .coerceIn(0f, 1f)
-                                    },
-                                    modifier = Modifier.fillMaxWidth(),
-                                    color = scheme.primary,
-                                    trackColor = scheme.surfaceVariant
-                                )
-                            }
                         }
                     }
                 }
@@ -773,56 +652,6 @@ private fun MetricMini(
             color = valueColor,
             maxLines = 1
         )
-    }
-}
-
-@Composable
-private fun PrepareServersPillButton(
-    isPreparing: Boolean,
-    onClick: () -> Unit,
-    testTag: String
-) {
-    val scheme = MaterialTheme.colorScheme
-    Surface(
-        onClick = onClick,
-        enabled = !isPreparing,
-        shape = RoundedCornerShape(14.dp),
-        color = if (isPreparing) scheme.surfaceVariant else scheme.primary.copy(alpha = 0.14f),
-        border = BorderStroke(
-            width = 1.dp,
-            color = if (isPreparing) scheme.outlineVariant else scheme.primary.copy(alpha = 0.55f)
-        ),
-        modifier = Modifier
-            .heightIn(min = 48.dp)
-            .testTag(testTag)
-    ) {
-        Row(
-            modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(6.dp)
-        ) {
-            if (isPreparing) {
-                CircularProgressIndicator(
-                    modifier = Modifier.size(16.dp),
-                    strokeWidth = 2.dp,
-                    color = scheme.primary
-                )
-            } else {
-                Icon(
-                    imageVector = Icons.Rounded.Sync,
-                    contentDescription = "آماده سازی سرور ها",
-                    tint = scheme.primary,
-                    modifier = Modifier.size(18.dp)
-                )
-            }
-            Text(
-                text = "آماده سازی سرور ها",
-                style = MaterialTheme.typography.labelMedium,
-                fontWeight = FontWeight.SemiBold,
-                color = if (isPreparing) scheme.onSurfaceVariant else scheme.primary,
-                maxLines = 1
-            )
-        }
     }
 }
 

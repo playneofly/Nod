@@ -110,10 +110,13 @@ class CandidateMatrixGenerator {
             }
         }
 
-        // Tier 0: Last working tuples for this operator/network + pinned user configs
+        // Tier 0: Fast working tuples for this operator/network + pinned user configs
+        // Avoid locking Tier 0 onto slow/congested free relays (< 150 KB/s or > 600ms)
         for (mem in memory) {
             val srv = mem.serverId?.let { scopedServerById[it] }
-            if (srv != null && srv.isUsable) {
+            val fastEnough = (mem.delayMs ?: 999L) <= 600L &&
+                (srv == null || srv.downloadBps == 0L || srv.downloadBps >= 150_000L)
+            if (srv != null && srv.isUsable && fastEnough) {
                 tryAdd(tier0, serverToTuple(srv, SearchTier.TIER_0_MEMORY, PathTag.DIRECT))
             } else if (!strictCountryMode && mem.engineId == EngineId.WARP.name && warpAccount != null) {
                 tryAdd(tier0, warpTuple(warpAccount, SearchTier.TIER_0_MEMORY, fragmentProfileId = null))
@@ -129,8 +132,7 @@ class CandidateMatrixGenerator {
             }
         }
 
-        // Tier 1: Diverse beam — prioritize READY servers ranked by composite performance score,
-        // never elevating FAILED servers above verified ready endpoints
+        // Tier 1: Diverse beam sorted by composite speed/quality score
         val nowMs = System.currentTimeMillis()
         val usableServers = scopedServers.filter {
             if (!it.isUsable) {
@@ -141,22 +143,35 @@ class CandidateMatrixGenerator {
                 true
             }
         }.sortedWith(
-            compareBy<com.nod.vpn.data.model.ServerConfigEntity> { srv ->
-                when (srv.effectiveReadiness(nowMs)) {
-                    com.nod.vpn.data.model.ServerReadinessState.READY -> 0
-                    com.nod.vpn.data.model.ServerReadinessState.NEEDS_RECHECK -> 1
-                    com.nod.vpn.data.model.ServerReadinessState.PREPARING -> 2
-                    com.nod.vpn.data.model.ServerReadinessState.FAILED -> 3
-                }
+            compareByDescending<com.nod.vpn.data.model.ServerConfigEntity> {
+                com.nod.vpn.core.evaluation.ServerEvaluationEngine.evaluateEntity(it, nowMs).score
             }
-                .thenByDescending { com.nod.vpn.core.evaluation.ServerEvaluationEngine.evaluateEntity(it, nowMs).score }
+                .thenByDescending { it.downloadBps }
                 .thenByDescending { it.successCount - it.failCount }
                 .thenBy { if (it.lastDelayMs != null && it.lastDelayMs > 0) it.lastDelayMs else Long.MAX_VALUE }
                 .thenBy { if (it.security == "reality" || it.security == "tls" || it.transport == "hysteria") 0 else 1 }
         )
 
+        // In AUTO mode, seed top 2 clean Cloudflare WARP endpoints immediately alongside top Xray nodes
+        // so WireGuard/WARP competes head-to-head in the very first speed race wave.
+        if (!strictCountryMode && warpAccount != null && EngineId.WARP in settings.enabledEngines) {
+            tryAdd(tier1, warpTuple(warpAccount, SearchTier.TIER_1_BEAM, fragmentProfileId = null))
+            WARP_CLEAN_ENDPOINTS.take(2).forEach { (host, port) ->
+                tryAdd(
+                    tier1,
+                    warpTuple(
+                        account = warpAccount,
+                        tier = SearchTier.TIER_1_BEAM,
+                        fragmentProfileId = null,
+                        overrideHost = host,
+                        overridePort = port
+                    )
+                )
+            }
+        }
+
         val engineOrder = settings.engineOrder.filter { it in settings.enabledEngines }
-        val maxServersInBeam = if (settings.dataSaver) 16 else 40
+        val maxServersInBeam = if (settings.dataSaver) 12 else 28
         val bestEdge = edges.firstOrNull { it.h2Reachable } ?: edges.firstOrNull()
 
         // Interleave families (Direct, CF-Edge, Fragment, WARP, Psiphon, Tor, DNS)
@@ -188,7 +203,7 @@ class CandidateMatrixGenerator {
 
                     // Automatic TLS-Fragment variants for top TLS/Reality servers to bypass SNI/DPI filtering
                     val tlsCandidates = usableServers.filter { it.security == "tls" || it.security == "reality" }
-                        .take(if (settings.dataSaver) 1 else 3)
+                        .take(if (settings.dataSaver) 1 else 2)
                     tlsCandidates.forEachIndexed { idx, srv ->
                         tryAdd(
                             tier1,
@@ -227,9 +242,8 @@ class CandidateMatrixGenerator {
                     }
                 }
                 EngineId.WARP -> {
-                    // Never silently use WARP when user explicitly picked a target country
+                    // Remaining clean WARP endpoints when user didn't lock a specific country
                     if (!strictCountryMode && warpAccount != null) {
-                        tryAdd(tier1, warpTuple(warpAccount, SearchTier.TIER_1_BEAM, fragmentProfileId = null))
                         val cleanEndpoints = if (settings.dataSaver) WARP_CLEAN_ENDPOINTS.take(3) else WARP_CLEAN_ENDPOINTS
                         for ((host, port) in cleanEndpoints) {
                             tryAdd(

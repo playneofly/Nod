@@ -16,10 +16,12 @@ import kotlinx.coroutines.withContext
 import libv2ray.CoreCallbackHandler
 import libv2ray.CoreController
 import libv2ray.Libv2ray
-import java.net.Inet4Address
-import java.net.InetAddress
+import java.net.HttpURLConnection
 import java.net.InetSocketAddress
+import java.net.Proxy
+import java.net.ServerSocket
 import java.net.Socket
+import java.net.URI
 import java.util.concurrent.atomic.AtomicInteger
 
 data class DelayTestResult(
@@ -139,6 +141,80 @@ class XrayCoreBridge(private val context: Context) {
 
     suspend fun measureRawConfigDelay(configJson: String): Long =
         measureRawConfigDelayDetailed(configJson).delayMs
+
+    /**
+     * Spins up an isolated temporary Xray CoreController on an unused ephemeral HTTP port
+     * to measure real download bandwidth (bytes/sec) without touching 10808/10809 or VPN TUN.
+     */
+    suspend fun measureThroughputForConfigJson(
+        buildConfigForHttpPort: (httpPort: Int) -> String,
+        timeoutMs: Int = 2600
+    ): Long = withContext(Dispatchers.IO) {
+        var ctrl: CoreController? = null
+        try {
+            ensureInitialized()
+            val ephemeralPort = ServerSocket(0).use { it.localPort }
+            val json = buildConfigForHttpPort(ephemeralPort)
+            val handler = object : CoreCallbackHandler {
+                override fun startup(): Long = 0L
+                override fun shutdown(): Long = 0L
+                override fun onEmitStatus(code: Long, message: String?): Long = 0L
+            }
+            ctrl = newController(handler)
+            ctrl.startLoop(json, 0)
+            val ready = com.nod.vpn.core.engine.ConnectivityVerifier.waitForLocalPort(
+                host = XrayConfigBuilder.LOCAL_SOCKS_HOST,
+                port = ephemeralPort,
+                maxWaitMs = 900L,
+                pollIntervalMs = 50L
+            )
+            if (!ready) return@withContext 0L
+
+            val proxy = Proxy(Proxy.Type.HTTP, InetSocketAddress(XrayConfigBuilder.LOCAL_SOCKS_HOST, ephemeralPort))
+            val testUrls = listOf(
+                "https://speed.cloudflare.com/__down?bytes=131072",
+                "https://www.google.com/images/branding/googlelogo/2x/googlelogo_color_272x92dp.png"
+            )
+            for (url in testUrls) {
+                var conn: HttpURLConnection? = null
+                try {
+                    conn = (URI(url).toURL().openConnection(proxy) as HttpURLConnection).apply {
+                        requestMethod = "GET"
+                        connectTimeout = timeoutMs
+                        readTimeout = timeoutMs
+                        useCaches = false
+                    }
+                    if (conn.responseCode !in 200..299) continue
+                    val startNs = System.nanoTime()
+                    var totalBytes = 0L
+                    val buf = ByteArray(16 * 1024)
+                    conn.inputStream.use { input ->
+                        while (true) {
+                            val read = input.read(buf)
+                            if (read <= 0) break
+                            totalBytes += read
+                            if (totalBytes >= 131_072L) break
+                        }
+                    }
+                    val elapsedNs = (System.nanoTime() - startNs).coerceAtLeast(1_000_000L)
+                    if (totalBytes >= 4096L) {
+                        return@withContext (totalBytes * 1_000_000_000L) / elapsedNs
+                    }
+                } catch (_: Exception) {
+                    // try next test URL
+                } finally {
+                    conn?.disconnect()
+                }
+            }
+            0L
+        } catch (_: Throwable) {
+            0L
+        } finally {
+            runCatching {
+                ctrl?.let { if (it.isRunning) it.stopLoop() }
+            }
+        }
+    }
 
     suspend fun measureBatchParallel(
         configs: List<ServerConfigEntity>,

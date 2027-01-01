@@ -161,26 +161,30 @@ object SmartDnsManager {
     }
 
     /**
-     * Produces ordered Xray DNS server entries combining responsive user DNS,
-     * benchmarked fast resolvers, and encrypted DoH fallback inside the tunnel.
+     * Produces ordered Xray DNS server entries:
+     * 1. Encrypted DoH over HTTPS/443 (works cleanly across proxies that block or throttle port 53)
+     * 2. Fast UDP/53 resolvers + user custom DNS fallback
      */
     fun buildXrayDnsServers(primaryDns: String, secondaryDns: String): List<String> {
         val ordered = linkedSetOf<String>()
+        // DoH over port 443 maintains pooled HTTP/2 connections through the proxy without port-53 drops;
+        // numeric IPs avoid any bootstrap DNS dependency.
+        ordered.add("https://1.1.1.1/dns-query")
+        ordered.add("https://8.8.8.8/dns-query")
+        ordered.add("https://dns.google/dns-query")
+
         val cleanPrimary = primaryDns.trim().takeIf { isNumericIp(it) }
         val cleanSecondary = secondaryDns.trim().takeIf { isNumericIp(it) }
-
-        if (cleanPrimary != null) ordered.add("tcp://$cleanPrimary")
-        if (cleanSecondary != null) ordered.add("tcp://$cleanSecondary")
+        if (cleanPrimary != null) ordered.add(cleanPrimary)
+        if (cleanSecondary != null) ordered.add(cleanSecondary)
 
         cachedResolverOrder
             .filter { it.reachable }
-            .take(3)
-            .forEach { ordered.add("tcp://${it.ip}") }
+            .take(2)
+            .forEach { ordered.add(it.ip) }
 
-        ordered.add("tcp://1.1.1.1")
-        ordered.add("tcp://8.8.8.8")
-        ordered.add("https://1.1.1.1/dns-query")
-        ordered.add("https://dns.google/dns-query")
+        ordered.add("1.1.1.1")
+        ordered.add("8.8.8.8")
         return ordered.toList()
     }
 

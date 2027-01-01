@@ -6,8 +6,8 @@ import java.io.File
 
 object Tun2SocksBridge {
 
-    // 8500 minimizes TUN read/write syscalls & lwIP ACK cycles while physical sockets keep link MTU
-    const val TUN_MTU = 8500
+    // Standard 1500 MTU prevents lwIP/TUN fragmentation stalls on parallel CDN image connections (e.g. Instagram)
+    const val TUN_MTU = 1500
     const val TUN_IPV4 = "198.18.0.1"
     const val TUN_IPV6 = "fc00::1"
 
