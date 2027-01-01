@@ -127,7 +127,7 @@ object XrayConfigBuilder {
         fragmentProfile: FragmentProfile? = null,
         endpointOverride: String? = null
     ): String {
-        val endpoint = endpointOverride?.takeIf { it.isNotBlank() } ?: ${account.endpointHost}:${account.endpointPort}
+        val endpoint = endpointOverride?.takeIf { it.isNotBlank() } ?: "${account.endpointHost}:${account.endpointPort}"
         val outbounds = mutableListOf<JsonObject>()
         val dialerTag = if (fragmentProfile != null) "fragment-out" else null
 
