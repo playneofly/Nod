@@ -127,7 +127,7 @@ object XrayConfigBuilder {
         fragmentProfile: FragmentProfile? = null,
         endpointOverride: String? = null
     ): String {
-        val endpoint = endpointOverride?.takeIf { it.isNotBlank() } ?: account.endpoint
+        val endpoint = endpointOverride?.takeIf { it.isNotBlank() } ?: ${account.endpointHost}:${account.endpointPort}
         val outbounds = mutableListOf<JsonObject>()
         val dialerTag = if (fragmentProfile != null) "fragment-out" else null
 
@@ -136,14 +136,14 @@ object XrayConfigBuilder {
                 put("tag", "proxy")
                 put("protocol", "wireguard")
                 put("settings", buildJsonObject {
-                    put("secretKey", account.privateKey)
+                    put("secretKey", account.privateKeyBase64)
                     put("address", buildJsonArray {
-                        add(JsonPrimitive("${account.addressV4}/32"))
-                        add(JsonPrimitive("${account.addressV6}/128"))
+                        add(JsonPrimitive("${account.clientIpv4}/32"))
+                        add(JsonPrimitive("${account.clientIpv6}/128"))
                     })
                     put("peers", buildJsonArray {
                         add(buildJsonObject {
-                            put("publicKey", account.peerPublicKey)
+                            put("publicKey", account.peerPublicKeyBase64)
                             put("endpoint", endpoint)
                             put("allowedIPs", buildJsonArray {
                                 add(JsonPrimitive("0.0.0.0/0"))
@@ -152,9 +152,9 @@ object XrayConfigBuilder {
                         })
                     })
                     put("mtu", 1280)
-                    if (account.reserved.size == 3) {
+                    if (account.clientIdReserved.split(",").size == 3) {
                         put("reserved", buildJsonArray {
-                            account.reserved.forEach { add(JsonPrimitive(it)) }
+                            account.clientIdReserved.split(",").mapNotNull { it.toIntOrNull() }.forEach { add(JsonPrimitive(it)) }
                         })
                     }
                 })
