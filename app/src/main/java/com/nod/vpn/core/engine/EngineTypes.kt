@@ -99,6 +99,7 @@ data class PathTimelineEntry(
     val status: CandidateStatus,
     val delayMs: Long? = null,
     val failureReason: ProbeFailureReason = ProbeFailureReason.NONE,
+    val failureDetail: String? = null,
     val updatedAtMs: Long = System.currentTimeMillis()
 )
 

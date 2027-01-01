@@ -1,9 +1,11 @@
 package com.nod.vpn.vpn
 
 import android.content.Context
+import com.nod.vpn.data.model.Protocol
 import com.nod.vpn.data.model.ServerConfigEntity
 import com.nod.vpn.data.xray.XrayBuildOptions
 import com.nod.vpn.data.xray.XrayConfigBuilder
+import go.Seq
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
@@ -14,6 +16,10 @@ import kotlinx.coroutines.withContext
 import libv2ray.CoreCallbackHandler
 import libv2ray.CoreController
 import libv2ray.Libv2ray
+import java.net.Inet4Address
+import java.net.InetAddress
+import java.net.InetSocketAddress
+import java.net.Socket
 import java.util.concurrent.atomic.AtomicInteger
 
 data class DelayTestResult(
@@ -36,6 +42,7 @@ class XrayCoreBridge(private val context: Context) {
         if (envInitialized) return
         synchronized(this) {
             if (envInitialized) return
+            Seq.setContext(context.applicationContext)
             val assetsDir = context.filesDir.absolutePath
             Libv2ray.initCoreEnv(assetsDir, "")
             envInitialized = true
@@ -52,19 +59,50 @@ class XrayCoreBridge(private val context: Context) {
         return Libv2ray.newCoreController(handler)
     }
 
+    /**
+     * Resolves a hostname to a concrete IP via Android's system resolver so Go's
+     * probe instance (which strips the Xray dns module) never falls back to 127.0.0.1:53.
+     */
+    fun resolveHostIp(host: String): String? {
+        val clean = host.trim('[', ']')
+        if (clean.isBlank() || isNumericIp(clean)) return clean.takeIf { it.isNotBlank() }
+        return runCatching {
+            val all = InetAddress.getAllByName(clean)
+            all.firstOrNull { it is Inet4Address }?.hostAddress ?: all.firstOrNull()?.hostAddress
+        }.getOrNull()
+    }
+
     suspend fun measureConfigDelayDetailed(
         config: ServerConfigEntity,
         options: XrayBuildOptions = XrayBuildOptions(),
-        timeoutMs: Long = 8000L
+        timeoutMs: Long = 6000L
     ): CoreDelayOutcome = withContext(Dispatchers.IO) {
         if (!config.isUsable) {
             return@withContext CoreDelayOutcome(-1L, config.unsupportedReason ?: "UNSUPPORTED_BY_CORE")
         }
         try {
             ensureInitialized()
-            // Use port-free probe config so concurrent probes never collide on 10808/10809
-            val json = XrayConfigBuilder.buildProbeConfig(config, options)
-            val delay = Libv2ray.measureOutboundDelay(json, XrayConfigBuilder.DELAY_TEST_URL, timeoutMs)
+            val targetHost = options.overrideAddress?.takeIf { it.isNotBlank() } ?: config.address
+            val resolvedIp = resolveHostIp(targetHost)
+                ?: return@withContext CoreDelayOutcome(-1L, "DNS lookup failed for $targetHost")
+
+            // Fast TCP reachability check before spinning up a full Xray-core instance
+            val targetPort = options.overridePort?.takeIf { it in 1..65535 } ?: config.port
+            if (isTcpPrecheckEligible(config.protocolEnum)) {
+                val tcpOk = tcpQuickConnect(resolvedIp, targetPort, timeoutMs = 1500)
+                if (!tcpOk) {
+                    return@withContext CoreDelayOutcome(-1L, "TCP connection timeout/refused ($resolvedIp:$targetPort)")
+                }
+            }
+
+            val effectiveOptions = if (options.overrideAddress.isNullOrBlank() && resolvedIp != config.address) {
+                options.copy(overrideAddress = resolvedIp)
+            } else {
+                options
+            }
+            val json = XrayConfigBuilder.buildProbeConfig(config, effectiveOptions)
+            val timeoutSec = toLibTimeoutSeconds(timeoutMs)
+            val delay = Libv2ray.measureOutboundDelay(json, XrayConfigBuilder.DELAY_TEST_URL, timeoutSec)
             if (delay > 0L) {
                 CoreDelayOutcome(delayMs = delay)
             } else {
@@ -73,7 +111,7 @@ class XrayCoreBridge(private val context: Context) {
         } catch (e: Throwable) {
             CoreDelayOutcome(
                 delayMs = -1L,
-                errorDetail = "${e.javaClass.simpleName}: ${e.message?.take(120).orEmpty()}"
+                errorDetail = "${e.javaClass.simpleName}: ${e.message?.take(160).orEmpty()}"
             )
         }
     }
@@ -85,11 +123,12 @@ class XrayCoreBridge(private val context: Context) {
 
     suspend fun measureRawConfigDelayDetailed(
         configJson: String,
-        timeoutMs: Long = 8000L
+        timeoutMs: Long = 6000L
     ): CoreDelayOutcome = withContext(Dispatchers.IO) {
         try {
             ensureInitialized()
-            val delay = Libv2ray.measureOutboundDelay(configJson, XrayConfigBuilder.DELAY_TEST_URL, timeoutMs)
+            val timeoutSec = toLibTimeoutSeconds(timeoutMs)
+            val delay = Libv2ray.measureOutboundDelay(configJson, XrayConfigBuilder.DELAY_TEST_URL, timeoutSec)
             if (delay > 0L) {
                 CoreDelayOutcome(delayMs = delay)
             } else {
@@ -98,7 +137,7 @@ class XrayCoreBridge(private val context: Context) {
         } catch (e: Throwable) {
             CoreDelayOutcome(
                 delayMs = -1L,
-                errorDetail = "${e.javaClass.simpleName}: ${e.message?.take(120).orEmpty()}"
+                errorDetail = "${e.javaClass.simpleName}: ${e.message?.take(160).orEmpty()}"
             )
         }
     }
@@ -134,7 +173,32 @@ class XrayCoreBridge(private val context: Context) {
         }.awaitAll()
     }
 
+    private fun isTcpPrecheckEligible(protocol: Protocol): Boolean =
+        protocol != Protocol.WIREGUARD && protocol != Protocol.HYSTERIA2
+
+    private fun tcpQuickConnect(ip: String, port: Int, timeoutMs: Int): Boolean {
+        val socket = Socket()
+        return try {
+            socket.connect(InetSocketAddress(ip, port), timeoutMs)
+            true
+        } catch (_: Exception) {
+            false
+        } finally {
+            runCatching { socket.close() }
+        }
+    }
+
+    private fun isNumericIp(host: String): Boolean {
+        if (host.contains(":")) return true
+        val parts = host.split(".")
+        return parts.size == 4 && parts.all { it.toIntOrNull() in 0..255 }
+    }
+
     companion object {
         const val MAX_PARALLEL_TESTS = 10
+
+        /** AndroidLibXrayLite expects timeout in SECONDS, not milliseconds. */
+        fun toLibTimeoutSeconds(timeoutMs: Long): Long =
+            ((timeoutMs + 999L) / 1000L).coerceIn(3L, 12L)
     }
 }

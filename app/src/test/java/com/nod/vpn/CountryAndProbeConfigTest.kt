@@ -54,8 +54,33 @@ class CountryAndProbeConfigTest {
         )
         val xrayProbe = XrayConfigBuilder.buildProbeConfig(srv)
         assertTrue(xrayProbe.contains("\"inbounds\":[]"))
+        assertTrue(xrayProbe.contains("\"address\":\"de.example.com\""))
+        assertTrue(xrayProbe.contains("\"id\":\"11111111-1111-1111-1111-111111111111\""))
+        assertFalse(xrayProbe.contains("\"vnext\""))
+        assertFalse(xrayProbe.contains("\"servers\""))
         assertFalse(xrayProbe.contains("10808"))
         assertFalse(xrayProbe.contains("10809"))
+
+        val xrayFull = XrayConfigBuilder.buildFullConfig(srv)
+        assertTrue(xrayFull.contains("\"tag\":\"dns-out\""))
+        assertTrue(xrayFull.contains("\"protocol\":\"dns\""))
+        assertTrue(xrayFull.contains("\"outboundTag\":\"dns-out\""))
+
+        val hy2Srv = ServerConfigEntity(
+            id = 2L,
+            name = "🇳🇱 NL Hy2",
+            protocol = Protocol.HYSTERIA2.name,
+            address = "hy2.example.com",
+            port = 443,
+            rawUri = "hysteria2://secret@hy2.example.com:443?sni=hy2.example.com#NL",
+            transport = "hysteria",
+            security = "tls",
+            sni = "hy2.example.com"
+        )
+        val hy2Probe = XrayConfigBuilder.buildProbeConfig(hy2Srv)
+        assertTrue(hy2Probe.contains("\"protocol\":\"hysteria\""))
+        assertTrue(hy2Probe.contains("\"hysteriaSettings\""))
+        assertTrue(hy2Probe.contains("\"auth\":\"secret\""))
 
         val warpProbe = XrayConfigBuilder.buildWarpProbeConfig(sampleWarp)
         assertTrue(warpProbe.contains("\"inbounds\":[]"))

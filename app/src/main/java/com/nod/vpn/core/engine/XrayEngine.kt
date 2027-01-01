@@ -68,9 +68,9 @@ class XrayEngine(
 
         _status.value = EngineStatus.PROBING
         val options = buildOptions(tuple, settings)
-        val outcome = withTimeoutOrNull(timeoutMs) {
+        val outcome = withTimeoutOrNull(timeoutMs + 2000L) {
             coreBridge.measureConfigDelayDetailed(server, options, timeoutMs = timeoutMs)
-        } ?: return ProbeResult(tuple, false, failureReason = ProbeFailureReason.TIMEOUT)
+        } ?: return ProbeResult(tuple, false, failureReason = ProbeFailureReason.TIMEOUT, detail = "probe coroutine timeout")
 
         return if (outcome.delayMs > 0L) {
             ProbeResult(tuple, true, delayMs = outcome.delayMs)
@@ -100,7 +100,14 @@ class XrayEngine(
         _status.value = EngineStatus.STARTING
         return try {
             stop()
-            val configJson = XrayConfigBuilder.buildFullConfig(server, buildOptions(tuple, settings))
+            val baseOptions = buildOptions(tuple, settings)
+            val resolvedIp = if (baseOptions.overrideAddress.isNullOrBlank()) {
+                coreBridge.resolveHostIp(server.address)?.takeIf { it != server.address }
+            } else {
+                null
+            }
+            val startOptions = if (resolvedIp != null) baseOptions.copy(overrideAddress = resolvedIp) else baseOptions
+            val configJson = XrayConfigBuilder.buildFullConfig(server, startOptions)
             val ctrl = controller ?: coreBridge.newController(callbackHandler).also { controller = it }
             ctrl.startLoop(configJson, 0)
             _status.value = EngineStatus.RUNNING
@@ -123,8 +130,9 @@ class XrayEngine(
         val ctrl = controller ?: return -1L
         val running = runCatching { ctrl.isRunning }.getOrDefault(false)
         if (!running) return -1L
-        val fromCore = withTimeoutOrNull(timeoutMs) {
-            runCatching { ctrl.measureDelay(XrayConfigBuilder.DELAY_TEST_URL, timeoutMs) }.getOrDefault(-1L)
+        val timeoutSec = XrayCoreBridge.toLibTimeoutSeconds(timeoutMs)
+        val fromCore = withTimeoutOrNull(timeoutMs + 1500L) {
+            runCatching { ctrl.measureDelay(XrayConfigBuilder.DELAY_TEST_URL, timeoutSec) }.getOrDefault(-1L)
         } ?: -1L
         if (fromCore > 0L) return fromCore
         val http204 = ConnectivityVerifier.verifyThroughLocalProxy(timeoutMs = timeoutMs.toInt().coerceIn(2000, 7000))

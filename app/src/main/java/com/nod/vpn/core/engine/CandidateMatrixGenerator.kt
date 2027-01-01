@@ -141,6 +141,7 @@ class CandidateMatrixGenerator {
         }.sortedWith(
             compareByDescending<ServerConfigEntity> { it.successCount - it.failCount }
                 .thenBy { if (it.lastDelayMs != null && it.lastDelayMs > 0) it.lastDelayMs else Long.MAX_VALUE }
+                .thenBy { if (it.security == "reality" || it.security == "tls" || it.transport == "hysteria") 0 else 1 }
         )
 
         val engineOrder = settings.engineOrder.filter { it in settings.enabledEngines }
@@ -152,28 +153,31 @@ class CandidateMatrixGenerator {
         for (engine in engineOrder) {
             when (engine) {
                 EngineId.XRAY -> {
-                    // Add diverse protocol representatives first
-                    val grouped = usableServers.groupBy { it.protocol }
-                    for ((_, group) in grouped) {
-                        val rep = group.firstOrNull() ?: continue
-                        val tag = if (rep.transport == "ws" || rep.transport == "httpupgrade" || rep.transport == "xhttp") {
-                            PathTag.CF_EDGE
-                        } else {
-                            PathTag.DIRECT
-                        }
-                        if (tryAdd(tier1, serverToTuple(rep, SearchTier.TIER_1_BEAM, tag))) {
-                            xrayInserted++
+                    // Round-robin across protocols so no single protocol crowds out working paths
+                    val protocolPriority = listOf("VLESS", "HYSTERIA2", "TROJAN", "VMESS", "SHADOWSOCKS", "WIREGUARD", "SOCKS5", "HTTP")
+                    val grouped = usableServers.groupBy { it.protocol.uppercase() }
+                    val orderedGroups = (protocolPriority + (grouped.keys - protocolPriority.toSet()))
+                        .mapNotNull { proto -> grouped[proto]?.takeIf { it.isNotEmpty() }?.iterator() }
+
+                    while (xrayInserted < maxServersInBeam && orderedGroups.any { it.hasNext() }) {
+                        for (iter in orderedGroups) {
+                            if (xrayInserted >= maxServersInBeam) break
+                            if (!iter.hasNext()) continue
+                            val srv = iter.next()
+                            val tag = if (srv.transport == "ws" || srv.transport == "httpupgrade" || srv.transport == "xhttp") {
+                                PathTag.CF_EDGE
+                            } else {
+                                PathTag.DIRECT
+                            }
+                            if (tryAdd(tier1, serverToTuple(srv, SearchTier.TIER_1_BEAM, tag))) {
+                                xrayInserted++
+                            }
                         }
                     }
-                    // Add top remaining Xray configs
-                    for (srv in usableServers) {
-                        if (xrayInserted >= maxServersInBeam) break
-                        if (tryAdd(tier1, serverToTuple(srv, SearchTier.TIER_1_BEAM, PathTag.DIRECT))) {
-                            xrayInserted++
-                        }
-                    }
-                    // Automatic TLS-Fragment variants for top TLS servers to bypass SNI/DPI filtering
-                    val tlsCandidates = usableServers.filter { it.security == "tls" }.take(if (settings.dataSaver) 1 else 3)
+
+                    // Automatic TLS-Fragment variants for top TLS/Reality servers to bypass SNI/DPI filtering
+                    val tlsCandidates = usableServers.filter { it.security == "tls" || it.security == "reality" }
+                        .take(if (settings.dataSaver) 1 else 3)
                     tlsCandidates.forEachIndexed { idx, srv ->
                         tryAdd(
                             tier1,
@@ -215,7 +219,19 @@ class CandidateMatrixGenerator {
                     // Never silently use WARP when user explicitly picked a target country
                     if (!strictCountryMode && warpAccount != null) {
                         tryAdd(tier1, warpTuple(warpAccount, SearchTier.TIER_1_BEAM, fragmentProfileId = null))
-                        tryAdd(tier1, warpTuple(warpAccount, SearchTier.TIER_1_BEAM, fragmentProfileId = "tlshello-tight"))
+                        val cleanEndpoints = if (settings.dataSaver) WARP_CLEAN_ENDPOINTS.take(3) else WARP_CLEAN_ENDPOINTS
+                        for ((host, port) in cleanEndpoints) {
+                            tryAdd(
+                                tier1,
+                                warpTuple(
+                                    account = warpAccount,
+                                    tier = SearchTier.TIER_1_BEAM,
+                                    fragmentProfileId = null,
+                                    overrideHost = host,
+                                    overridePort = port
+                                )
+                            )
+                        }
                     }
                 }
                 EngineId.PSIPHON -> {
@@ -234,8 +250,7 @@ class CandidateMatrixGenerator {
                             pathTag = PathTag.PSIPHON,
                             tier = SearchTier.TIER_1_BEAM,
                             displayName = if (host == "auto-cdn") "سایفون (خودکار)" else "سایفون ($host)"
-                        ),
-                        requiresAvailable = false // show honest UNSUPPORTED_BY_CORE in timeline
+                        )
                     )
                 }
                 EngineId.TOR -> {
@@ -254,8 +269,7 @@ class CandidateMatrixGenerator {
                             tier = SearchTier.TIER_1_BEAM,
                             displayName = if (bridgeVariant == "custom") "تور (پل دستی)" else "تور (Snowflake)",
                             bridgeVariant = bridgeVariant
-                        ),
-                        requiresAvailable = false // show honest UNSUPPORTED_BY_CORE in timeline
+                        )
                     )
                 }
                 EngineId.DNS_TUNNEL -> {
@@ -277,8 +291,7 @@ class CandidateMatrixGenerator {
                                 pathTag = PathTag.DNS_TUNNEL,
                                 tier = SearchTier.TIER_1_BEAM,
                                 displayName = "تونل DNS (اضطراری)"
-                            ),
-                            requiresAvailable = false
+                            )
                         )
                     }
                 }
@@ -407,13 +420,16 @@ class CandidateMatrixGenerator {
     private fun warpTuple(
         account: WarpAccount,
         tier: SearchTier,
-        fragmentProfileId: String?
+        fragmentProfileId: String?,
+        overrideHost: String? = null,
+        overridePort: Int? = null
     ): CandidateTuple {
         val rawEndpoint = account.endpoint.trim()
-        val host = rawEndpoint.substringBeforeLast(":").trim('[', ']').ifBlank { "162.159.192.1" }
-        val port = rawEndpoint.substringAfterLast(":", "2408").toIntOrNull() ?: 2408
+        val host = overrideHost ?: rawEndpoint.substringBeforeLast(":").trim('[', ']').ifBlank { "162.159.192.1" }
+        val port = overridePort ?: (rawEndpoint.substringAfterLast(":", "2408").toIntOrNull() ?: 2408)
         val baseKey = buildCanonicalKey(EngineId.WARP, "WIREGUARD", host, port, "", "", "udp", "noise")
         val finalKey = if (fragmentProfileId != null) "$baseKey|frag=$fragmentProfileId" else baseKey
+        val label = if (overrideHost != null) "Cloudflare WARP ($host:$port)" else "Cloudflare WARP"
         return CandidateTuple(
             canonicalKey = finalKey,
             engineId = EngineId.WARP,
@@ -422,8 +438,19 @@ class CandidateMatrixGenerator {
             port = port,
             pathTag = if (fragmentProfileId != null) PathTag.FRAGMENT else PathTag.WARP,
             tier = tier,
-            displayName = if (fragmentProfileId != null) "WARP • Fragment" else "Cloudflare WARP",
+            displayName = if (fragmentProfileId != null) "$label • Fragment" else label,
             fragmentProfileId = fragmentProfileId
+        )
+    }
+
+    companion object {
+        val WARP_CLEAN_ENDPOINTS: List<Pair<String, Int>> = listOf(
+            "162.159.192.1" to 2408,
+            "162.159.193.5" to 500,
+            "188.114.96.1" to 890,
+            "188.114.97.2" to 1701,
+            "162.159.195.2" to 4500,
+            "188.114.98.3" to 2371
         )
     }
 }

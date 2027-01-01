@@ -46,7 +46,7 @@ class ConfigParserTest {
     }
 
     @Test
-    fun parsesSocks5HttpAndFlagsHysteria2AsUnsupported() {
+    fun parsesSocks5HttpAndNativeHysteria2() {
         val socks = ConfigParser.parseSingle("socks5://user:pass@1.2.3.4:1080#MySocks")
         assertNotNull(socks)
         assertEquals(Protocol.SOCKS5, socks!!.protocolEnum)
@@ -59,8 +59,10 @@ class ConfigParserTest {
         val hy2 = ConfigParser.parseSingle("hysteria2://secret@h.example.com:443?sni=h.example.com#Hy2")
         assertNotNull(hy2)
         assertEquals(Protocol.HYSTERIA2, hy2!!.protocolEnum)
-        assertFalse(hy2.isUsable)
-        assertEquals(ConfigParser.UNSUPPORTED_BY_CORE, hy2.unsupportedReason)
+        assertEquals("hysteria", hy2.transport)
+        assertEquals("tls", hy2.security)
+        assertTrue(hy2.isUsable)
+        assertNull(hy2.unsupportedReason)
     }
 
     @Test

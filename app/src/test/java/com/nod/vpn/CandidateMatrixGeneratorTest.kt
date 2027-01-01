@@ -80,4 +80,47 @@ class CandidateMatrixGeneratorTest {
         assertTrue(muts.isNotEmpty())
         assertTrue(muts.all { it.tier == SearchTier.TIER_2_MUTATE })
     }
+
+    @Test
+    fun interleavesProtocolsRoundRobinAndAddsCleanWarpEndpointsWithoutFragment() {
+        val ssServers = (1..10).map { idx ->
+            ServerConfigEntity(
+                id = idx.toLong(), name = "SS-$idx", protocol = Protocol.SHADOWSOCKS.name,
+                address = "ss$idx.example.com", port = 8388,
+                rawUri = "ss://YWVzLTEyOC1nY206cGFzcw==@ss$idx.example.com:8388#SS$idx"
+            )
+        }
+        val vless = ServerConfigEntity(
+            id = 100L, name = "VLESS-1", protocol = Protocol.VLESS.name,
+            address = "vl.example.com", port = 443,
+            rawUri = "vless://11111111-1111-1111-1111-111111111111@vl.example.com:443?security=reality#VL1",
+            security = "reality", transport = "tcp"
+        )
+        val hy2 = ServerConfigEntity(
+            id = 101L, name = "HY2-1", protocol = Protocol.HYSTERIA2.name,
+            address = "hy.example.com", port = 443,
+            rawUri = "hysteria2://pass@hy.example.com:443#HY2",
+            security = "tls", transport = "hysteria"
+        )
+        val warp = com.nod.vpn.data.settings.WarpAccount(
+            deviceId = "d", token = "t", privateKey = "k", publicKey = "p",
+            peerPublicKey = "pp", addressV4 = "172.16.0.2/32", addressV6 = "2606:4700:110::2/128",
+            endpoint = "162.159.192.1:2408"
+        )
+
+        val snapshot = gen.generateInitialMatrix(
+            servers = ssServers + vless + hy2,
+            memory = emptyList(),
+            edges = emptyList(),
+            settings = NodSettings(),
+            warpAccount = warp,
+            capabilities = caps
+        )
+        val firstThreeProtocols = snapshot.tier1.filter { it.engineId == EngineId.XRAY }.take(3).map { it.protocol }
+        assertTrue(firstThreeProtocols.contains("VLESS"))
+        assertTrue(firstThreeProtocols.contains("HYSTERIA2"))
+        val warpTuples = snapshot.tier1.filter { it.engineId == EngineId.WARP }
+        assertTrue(warpTuples.size >= 3)
+        assertTrue(warpTuples.all { it.fragmentProfileId == null })
+    }
 }

@@ -23,7 +23,7 @@ data class BuildCoreCapabilities(
                 !tun2SocksAvailable -> "hev-socks5-tunnel.aar یافت نشد"
                 else -> null
             },
-            supportedProtocols = setOf("VLESS", "VMESS", "TROJAN", "SHADOWSOCKS", "SOCKS5", "HTTP", "WIREGUARD"),
+            supportedProtocols = setOf("VLESS", "VMESS", "TROJAN", "SHADOWSOCKS", "SOCKS5", "HTTP", "WIREGUARD", "HYSTERIA2"),
             localSocksPort = 10808,
             localHttpPort = 10809
         )

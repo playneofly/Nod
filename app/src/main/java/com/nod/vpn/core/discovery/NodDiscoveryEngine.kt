@@ -45,7 +45,7 @@ class NodDiscoveryEngine(
 
     suspend fun runFullDiscovery(
         useLocalTunnelProxy: Boolean = false,
-        validateTopLimit: Int = 16
+        validateTopLimit: Int = 20
     ): DiscoveryStatus {
         _status.value = _status.value.copy(phase = DiscoveryPhase.SEEDING, lastError = null)
         repository.seedBundledSourcesIfNeeded()
@@ -77,7 +77,8 @@ class NodDiscoveryEngine(
                 totalSources = enabledCount,
                 discoveredEndpoints = freshServers.size
             )
-            val batch = usableServers.take(validateTopLimit.coerceIn(1, 24))
+            val targetCount = validateTopLimit.coerceIn(1, 24)
+            val batch = pickDiverseBatch(usableServers, targetCount)
             val probeResults = runCatching {
                 coreBridge.measureBatchParallel(
                     configs = batch,
@@ -109,5 +110,24 @@ class NodDiscoveryEngine(
         )
         _status.value = result
         return result
+    }
+
+    private fun pickDiverseBatch(
+        ranked: List<com.nod.vpn.data.model.ServerConfigEntity>,
+        limit: Int
+    ): List<com.nod.vpn.data.model.ServerConfigEntity> {
+        if (ranked.size <= limit) return ranked
+        val protocolOrder = listOf("VLESS", "HYSTERIA2", "TROJAN", "VMESS", "SHADOWSOCKS", "WIREGUARD", "SOCKS5", "HTTP")
+        val grouped = ranked.groupBy { it.protocol.uppercase() }
+        val iterators = (protocolOrder + (grouped.keys - protocolOrder.toSet()))
+            .mapNotNull { proto -> grouped[proto]?.takeIf { it.isNotEmpty() }?.iterator() }
+        val out = ArrayList<com.nod.vpn.data.model.ServerConfigEntity>(limit)
+        while (out.size < limit && iterators.any { it.hasNext() }) {
+            for (iter in iterators) {
+                if (out.size >= limit) break
+                if (iter.hasNext()) out.add(iter.next())
+            }
+        }
+        return out
     }
 }

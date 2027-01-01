@@ -271,7 +271,7 @@ object ConfigParser {
                 ?.takeIf { it.isNotEmpty() }
                 ?: "Hysteria2 $host:$port"
 
-            // Honestly flag as unsupported by standard Xray-core / AndroidLibXrayLite
+            // Xray-core 26.x (AndroidLibXrayLite) natively supports Hysteria2
             ParseResult.Ok(
                 ServerConfigEntity(
                     name = remark,
@@ -281,10 +281,10 @@ object ConfigParser {
                     rawUri = rawUri,
                     subscriptionId = subscriptionId,
                     sourceId = sourceId,
-                    transport = "quic",
+                    transport = "hysteria",
                     security = "tls",
                     sni = q["sni"].orEmpty().take(128),
-                    unsupportedReason = UNSUPPORTED_BY_CORE
+                    unsupportedReason = null
                 )
             )
         }.getOrDefault(ParseResult.Invalid)

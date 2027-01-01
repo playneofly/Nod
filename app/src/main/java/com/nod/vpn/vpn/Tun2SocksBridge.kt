@@ -53,8 +53,9 @@ object Tun2SocksBridge {
             appendLine("misc:")
             appendLine("  task-stack-size: 81920")
             appendLine("  connect-timeout: 5000")
-            appendLine("  read-write-timeout: 60000")
-            appendLine("  log-level: none")
+            appendLine("  tcp-read-write-timeout: 300000")
+            appendLine("  udp-read-write-timeout: 60000")
+            appendLine("  log-level: error")
         }
         return File(context.filesDir, "hev-socks5-tunnel.yaml").apply {
             writeText(yaml, Charsets.UTF_8)

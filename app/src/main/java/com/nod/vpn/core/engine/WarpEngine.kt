@@ -67,14 +67,15 @@ class WarpEngine(
             ?: return ProbeResult(tuple, false, failureReason = ProbeFailureReason.MISSING_CONFIG, detail = "WARP ثبت‌نام نشده است")
 
         _status.value = EngineStatus.PROBING
+        val endpoint = resolveEndpoint(tuple, account)
         val configJson = XrayConfigBuilder.buildWarpProbeConfig(
             account = account,
-            fragmentProfile = tuple.fragmentProfileId?.let(fragmentLookup),
-            endpointOverride = tuple.overrideAddress?.let { "$it:${tuple.port}" }
+            fragmentProfile = null,
+            endpointOverride = endpoint
         )
-        val outcome = withTimeoutOrNull(timeoutMs) {
+        val outcome = withTimeoutOrNull(timeoutMs + 2000L) {
             coreBridge.measureRawConfigDelayDetailed(configJson, timeoutMs = timeoutMs)
-        } ?: return ProbeResult(tuple, false, failureReason = ProbeFailureReason.TIMEOUT)
+        } ?: return ProbeResult(tuple, false, failureReason = ProbeFailureReason.TIMEOUT, detail = "WARP probe timeout")
 
         return if (outcome.delayMs > 0L) {
             ProbeResult(tuple, true, delayMs = outcome.delayMs)
@@ -100,11 +101,12 @@ class WarpEngine(
         _status.value = EngineStatus.STARTING
         return try {
             stop()
+            val endpoint = resolveEndpoint(tuple, account)
             val configJson = XrayConfigBuilder.buildWarpConfig(
                 account = account,
                 routingProfile = settings.routingProfile,
-                fragmentProfile = tuple.fragmentProfileId?.let(fragmentLookup),
-                endpointOverride = tuple.overrideAddress?.let { "$it:${tuple.port}" }
+                fragmentProfile = null,
+                endpointOverride = endpoint
             )
             val ctrl = controller ?: coreBridge.newController(callbackHandler).also { controller = it }
             ctrl.startLoop(configJson, 0)
@@ -128,11 +130,23 @@ class WarpEngine(
         val ctrl = controller ?: return -1L
         val running = runCatching { ctrl.isRunning }.getOrDefault(false)
         if (!running) return -1L
-        val fromCore = withTimeoutOrNull(timeoutMs) {
-            runCatching { ctrl.measureDelay(XrayConfigBuilder.DELAY_TEST_URL, timeoutMs) }.getOrDefault(-1L)
+        val timeoutSec = XrayCoreBridge.toLibTimeoutSeconds(timeoutMs)
+        val fromCore = withTimeoutOrNull(timeoutMs + 1500L) {
+            runCatching { ctrl.measureDelay(XrayConfigBuilder.DELAY_TEST_URL, timeoutSec) }.getOrDefault(-1L)
         } ?: -1L
         if (fromCore > 0L) return fromCore
         val check = ConnectivityVerifier.verifyThroughLocalProxy(timeoutMs = timeoutMs.toInt().coerceIn(2000, 7000))
         return if (check.passed) check.delayMs else -1L
+    }
+
+    private fun resolveEndpoint(tuple: CandidateTuple, account: WarpAccount): String {
+        val rawHost = tuple.overrideAddress?.takeIf { it.isNotBlank() } ?: tuple.hostOrIp
+        val resolved = coreBridge.resolveHostIp(rawHost) ?: rawHost
+        val formattedHost = if (resolved.contains(":") && !resolved.startsWith("[")) "[$resolved]" else resolved
+        return if (rawHost.isNotBlank() && tuple.port in 1..65535) {
+            "$formattedHost:${tuple.port}"
+        } else {
+            account.endpoint
+        }
     }
 }

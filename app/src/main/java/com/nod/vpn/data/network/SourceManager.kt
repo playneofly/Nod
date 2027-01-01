@@ -131,16 +131,36 @@ class SourceManager(
                 .filter { it.enabled && it.id != subscription.id && it.mirrorGroup == subscription.mirrorGroup }
                 .forEach { urls.add(it.url.trim()) }
         }
-        // Only apply user-configured mirrors for GitHub raw URLs
-        if (subscription.url.contains("raw.githubusercontent.com", ignoreCase = true)) {
+        // Automatically append jsDelivr CDN mirror and user-configured mirrors for GitHub raw URLs
+        val trimmed = subscription.url.trim()
+        if (trimmed.contains("raw.githubusercontent.com", ignoreCase = true)) {
+            toJsDelivrMirror(trimmed)?.let { urls.add(it) }
             customMirrors.forEach { prefix ->
                 val clean = prefix.trim().trimEnd('/')
                 if (clean.startsWith("https://")) {
-                    urls.add("$clean/${subscription.url.trim()}")
+                    urls.add("$clean/$trimmed")
                 }
             }
         }
         return urls.toList()
+    }
+
+    private fun toJsDelivrMirror(rawUrl: String): String? {
+        val refsMatch = GITHUB_REFS_HEADS_REGEX.matchEntire(rawUrl)
+        if (refsMatch != null) {
+            val (owner, repo, branch, path) = refsMatch.destructured
+            return "https://cdn.jsdelivr.net/gh/$owner/$repo@$branch/$path"
+        }
+        val match = GITHUB_RAW_REGEX.matchEntire(rawUrl) ?: return null
+        val (owner, repo, branch, path) = match.destructured
+        return "https://cdn.jsdelivr.net/gh/$owner/$repo@$branch/$path"
+    }
+
+    companion object {
+        private val GITHUB_REFS_HEADS_REGEX =
+            Regex("""^https://raw\.githubusercontent\.com/([^/]+)/([^/]+)/refs/heads/([^/]+)/(.+)$""", RegexOption.IGNORE_CASE)
+        private val GITHUB_RAW_REGEX =
+            Regex("""^https://raw\.githubusercontent\.com/([^/]+)/([^/]+)/([^/]+)/(.+)$""", RegexOption.IGNORE_CASE)
     }
 
     fun saveEncryptedSnapshot(key: String, rawBody: String) {

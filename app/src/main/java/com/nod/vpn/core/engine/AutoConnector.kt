@@ -211,14 +211,15 @@ class AutoConnector(
                                 pathTag = tuple.pathTag,
                                 tier = tuple.tier,
                                 status = CandidateStatus.FAILED,
-                                failureReason = result.failureReason
+                                failureReason = result.failureReason,
+                                failureDetail = result.detail.takeIf { it.isNotBlank() }
                             )
                             onProgress()
                         }
                     }
                 } catch (ce: CancellationException) {
                     throw ce
-                } catch (_: Exception) {
+                } catch (e: Exception) {
                     timelineMap[tuple.canonicalKey] = PathTimelineEntry(
                         tupleKey = tuple.canonicalKey,
                         displayName = tuple.displayName,
@@ -226,7 +227,8 @@ class AutoConnector(
                         pathTag = tuple.pathTag,
                         tier = tuple.tier,
                         status = CandidateStatus.FAILED,
-                        failureReason = ProbeFailureReason.CORE_ERROR
+                        failureReason = ProbeFailureReason.CORE_ERROR,
+                        failureDetail = e.message?.take(120)
                     )
                     onProgress()
                 } finally {

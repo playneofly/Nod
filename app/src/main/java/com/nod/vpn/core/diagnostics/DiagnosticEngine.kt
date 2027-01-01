@@ -74,7 +74,8 @@ object DiagnosticEngine {
         hasCoreAvailable: Boolean,
         tunFailed: Boolean = false,
         portConflict: Boolean = false,
-        authFailed: Boolean = false
+        authFailed: Boolean = false,
+        probeDetails: List<String> = emptyList()
     ): DiagnosticFinding {
         if (!hasCoreAvailable) {
             return DiagnosticFinding(DiagnosticCause.MISSING_CORE, "Native AAR missing in build")
@@ -103,23 +104,52 @@ object DiagnosticEngine {
 
         val counts = probeFailures.groupingBy { it }.eachCount()
         val top = counts.maxByOrNull { it.value }?.key
+        val topDetail = probeDetails
+            .filter { it.isNotBlank() }
+            .groupingBy { it }
+            .eachCount()
+            .maxByOrNull { it.value }
+            ?.key
         return when (top) {
-            ProbeFailureReason.TLS_RESET -> DiagnosticFinding(DiagnosticCause.TLS_ERROR, "Most paths hit TLS reset")
-            ProbeFailureReason.CONNECTION_REFUSED -> DiagnosticFinding(DiagnosticCause.DESTINATION_UNREACHABLE, "Connection refused by remote/local port")
-            ProbeFailureReason.TIMEOUT -> DiagnosticFinding(DiagnosticCause.TIMEOUT, "All tested candidates timed out")
+            ProbeFailureReason.CORE_ERROR -> DiagnosticFinding(
+                DiagnosticCause.ROUTE_ERROR,
+                topDetail ?: "Xray/WARP core error during probe"
+            )
+            ProbeFailureReason.MISSING_CONFIG -> DiagnosticFinding(
+                DiagnosticCause.INVALID_SOURCE,
+                topDetail ?: "Missing or malformed endpoint configuration"
+            )
+            ProbeFailureReason.TLS_RESET -> DiagnosticFinding(
+                DiagnosticCause.TLS_ERROR,
+                topDetail ?: "Most paths hit TLS reset"
+            )
+            ProbeFailureReason.CONNECTION_REFUSED -> DiagnosticFinding(
+                DiagnosticCause.DESTINATION_UNREACHABLE,
+                topDetail ?: "Connection refused by remote/local port"
+            )
+            ProbeFailureReason.TIMEOUT -> DiagnosticFinding(
+                DiagnosticCause.TIMEOUT,
+                topDetail ?: "All tested candidates timed out"
+            )
             ProbeFailureReason.HTTP_NOT_204 -> DiagnosticFinding(
                 cause = if (network?.environment == NetworkEnvironment.IRAN_INTRANET_ONLY) {
                     DiagnosticCause.NO_GLOBAL_INTERNET
                 } else {
                     DiagnosticCause.NETWORK_RESTRICTED
                 },
-                detail = "Probe returned non-204 or suspected hijack page"
+                detail = topDetail ?: "Probe returned non-204 or suspected hijack page"
             )
-            ProbeFailureReason.UNSUPPORTED_BY_CORE -> DiagnosticFinding(DiagnosticCause.MISSING_CORE, "Selected engine unsupported by current build")
+            ProbeFailureReason.UNSUPPORTED_BY_CORE -> DiagnosticFinding(
+                DiagnosticCause.MISSING_CORE,
+                topDetail ?: "Selected engine unsupported by current build"
+            )
             else -> if (network?.environment == NetworkEnvironment.IRAN_INTRANET_ONLY) {
                 DiagnosticFinding(DiagnosticCause.NO_GLOBAL_INTERNET, network.detailFa)
             } else {
-                DiagnosticFinding(DiagnosticCause.DESTINATION_UNREACHABLE, "No verified working path found")
+                DiagnosticFinding(
+                    DiagnosticCause.DESTINATION_UNREACHABLE,
+                    topDetail ?: "No verified working path found"
+                )
             }
         }
     }

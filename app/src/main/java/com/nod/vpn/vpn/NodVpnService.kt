@@ -267,7 +267,7 @@ class NodVpnService : VpnService() {
         // Step 2: Silently refresh real relay pools if local cache is empty or lacks the chosen country
         if ((servers.isEmpty() || !countryHasNodes) && (netSnap.globalInternetReachable || netSnap.intranetReachable)) {
             VpnStateHolder.update { it.copy(statusText = "در حال به‌روزرسانی لیست کشورها…") }
-            runCatching { container.discoveryEngine.runFullDiscovery(useLocalTunnelProxy = false, validateTopLimit = 8) }
+            runCatching { container.discoveryEngine.runFullDiscovery(useLocalTunnelProxy = false, validateTopLimit = 20) }
             servers = repository.getAllServers()
         }
 
@@ -344,11 +344,13 @@ class NodVpnService : VpnService() {
         val winner = outcome.winner
         if (winner == null) {
             val probeReasons = outcome.timeline.map { it.failureReason }.filter { it != ProbeFailureReason.NONE }
+            val probeDetails = outcome.timeline.mapNotNull { it.failureDetail }.filter { it.isNotBlank() }
             val finding = DiagnosticEngine.diagnoseFailure(
                 network = netSnap,
                 probeFailures = probeReasons,
                 hasUsableServers = servers.any { it.isUsable } || warpAccount != null,
-                hasCoreAvailable = coreReady
+                hasCoreAvailable = coreReady,
+                probeDetails = probeDetails
             )
             failAndStopWithDiagnosis(finding)
             return
@@ -366,11 +368,14 @@ class NodVpnService : VpnService() {
             if (nextExcluded.size < matrix.orderedInitial.size && !manualDisconnect) {
                 connectFlow(requestedServerId = null, excludedKeys = nextExcluded, isSwitchAttempt = true)
             } else {
+                val probeReasons = outcome.timeline.map { it.failureReason }.filter { it != ProbeFailureReason.NONE }
+                val probeDetails = outcome.timeline.mapNotNull { it.failureDetail }.filter { it.isNotBlank() }
                 val finding = lastDiagnosticFinding ?: DiagnosticEngine.diagnoseFailure(
                     network = netSnap,
-                    probeFailures = outcome.timeline.map { it.failureReason }.filter { it != ProbeFailureReason.NONE },
+                    probeFailures = probeReasons,
                     hasUsableServers = servers.any { it.isUsable } || warpAccount != null,
-                    hasCoreAvailable = coreReady
+                    hasCoreAvailable = coreReady,
+                    probeDetails = probeDetails
                 )
                 failAndStopWithDiagnosis(finding)
             }

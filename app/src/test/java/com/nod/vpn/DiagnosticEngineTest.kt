@@ -79,4 +79,17 @@ class DiagnosticEngineTest {
             ).cause
         )
     }
+
+    @Test
+    fun reportsCoreErrorWithRealProbeDetail() {
+        val finding = DiagnosticEngine.diagnoseFailure(
+            network = NetworkSnapshot(NetworkTransportType.WIFI, NetworkEnvironment.GLOBAL_INTERNET, true, globalInternetReachable = true),
+            probeFailures = listOf(ProbeFailureReason.CORE_ERROR, ProbeFailureReason.CORE_ERROR),
+            hasUsableServers = true,
+            hasCoreAvailable = true,
+            probeDetails = listOf("Xray config rejected", "Xray config rejected")
+        )
+        assertEquals(DiagnosticCause.ROUTE_ERROR, finding.cause)
+        assertEquals("Xray config rejected", finding.detail)
+    }
 }
