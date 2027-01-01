@@ -133,7 +133,7 @@ class CandidateMatrixGenerator {
         )
 
         val engineOrder = settings.engineOrder.filter { it in settings.enabledEngines }
-        val maxServersInBeam = if (settings.dataSaver) 16 else 40
+        val maxServersInBeam = if (settings.dataSaverEnabled) 16 else 40
         val bestEdge = edges.firstOrNull { it.h2Reachable } ?: edges.firstOrNull()
 
         // Interleave families (Direct, CF-Edge, Fragment, WARP, Psiphon, Tor, DNS)
@@ -195,7 +195,7 @@ class CandidateMatrixGenerator {
                     }
                 }
                 EngineId.PSIPHON -> {
-                    val host = settings.psiphonManualCdnIp.trim().ifBlank { "auto-cdn" }
+                    val host = settings.psiphonManualIp.trim().ifBlank { "auto-cdn" }
                     val key = buildCanonicalKey(EngineId.PSIPHON, "psiphon", host, 443, settings.psiphonManualSni, "/", "tls", "tls")
                     tryAdd(
                         tier1,
@@ -232,21 +232,21 @@ class CandidateMatrixGenerator {
                         requiresAvailable = false // show honest UNSUPPORTED_BY_CORE in timeline
                     )
                 }
-                EngineId.DNS_TUNNEL -> {
-                    if (settings.enableDnsTunnelOptIn && settings.dnsTunnelDomain.isNotBlank()) {
+                EngineId.DNSTT -> {
+                    if (settings.dnsttOptInEnabled && settings.dnsttDomain.isNotBlank()) {
                         val key = buildCanonicalKey(
-                            EngineId.DNS_TUNNEL, "dnstt", settings.dnsTunnelResolver, 53,
-                            settings.dnsTunnelDomain, "", "dns", "noise"
+                            EngineId.DNSTT, "dnstt", settings.dnsttResolver, 53,
+                            settings.dnsttDomain, "", "dns", "noise"
                         )
                         tryAdd(
                             tier1,
                             CandidateTuple(
                                 canonicalKey = key,
-                                engineId = EngineId.DNS_TUNNEL,
+                                engineId = EngineId.DNSTT,
                                 protocol = "DNSTT",
-                                hostOrIp = settings.dnsTunnelResolver,
+                                hostOrIp = settings.dnsttResolver,
                                 port = 53,
-                                sni = settings.dnsTunnelDomain,
+                                sni = settings.dnsttDomain,
                                 pathTag = PathTag.DNS_TUNNEL,
                                 tier = SearchTier.TIER_1_BEAM,
                                 displayName = "تونل DNS (اضطراری)"
