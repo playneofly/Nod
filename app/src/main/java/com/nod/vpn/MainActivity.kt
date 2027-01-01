@@ -114,6 +114,9 @@ private fun NodAppRoot(viewModel: NodViewModel) {
     val isRefreshingLocations by viewModel.isRefreshingSubs.collectAsStateWithLifecycle()
     val diagnosticProbes by viewModel.diagnosticProbes.collectAsStateWithLifecycle()
     val isProbingDiagnostics by viewModel.isProbingDiagnostics.collectAsStateWithLifecycle()
+    val preparationProgress by viewModel.preparationProgress.collectAsStateWithLifecycle()
+    val tunnelPerformance by viewModel.tunnelPerformance.collectAsStateWithLifecycle()
+    val isBenchmarkingPerformance by viewModel.isBenchmarkingPerformance.collectAsStateWithLifecycle()
 
     var currentTab by remember { mutableStateOf(NodTab.HOME) }
     var secondaryScreen by remember { mutableStateOf<SecondaryScreen?>(null) }
@@ -232,7 +235,10 @@ private fun NodAppRoot(viewModel: NodViewModel) {
                                 vpnState = vpnState,
                                 probes = diagnosticProbes,
                                 isProbing = isProbingDiagnostics,
+                                tunnelPerformance = tunnelPerformance,
+                                isBenchmarkingPerformance = isBenchmarkingPerformance,
                                 onRunProbes = { viewModel.runDiagnosticProbes() },
+                                onRunPerformanceBenchmark = { viewModel.runPerformanceBenchmark() },
                                 onCopyReport = { viewModel.copySanitizedDiagnosticReport() },
                                 onBack = { secondaryScreen = null }
                             )
@@ -252,9 +258,11 @@ private fun NodAppRoot(viewModel: NodViewModel) {
                                     isRefreshingLocations = isRefreshingLocations,
                                     selectedCountryCode = settings.selectedCountryCode,
                                     countryOptions = countryOptions,
+                                    preparationProgress = preparationProgress,
                                     onConnectClick = requestConnect,
                                     onSelectCountry = { code -> viewModel.selectCountry(code) },
-                                    onRefreshLocations = { viewModel.triggerDiscoveryNow() }
+                                    onRefreshLocations = { viewModel.triggerDiscoveryNow() },
+                                    onPrepareServers = { viewModel.prepareAllServers() }
                                 )
                                 NodTab.SETTINGS -> SettingsScreen(
                                     settings = settings,

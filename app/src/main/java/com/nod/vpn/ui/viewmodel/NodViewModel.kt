@@ -12,10 +12,13 @@ import androidx.lifecycle.viewModelScope
 import com.nod.vpn.NodApplication
 import com.nod.vpn.R
 import com.nod.vpn.background.NodWorkScheduler
+import com.nod.vpn.core.diagnostics.PerformanceDiagnosticEngine
+import com.nod.vpn.core.diagnostics.TunnelPerformanceReport
 import com.nod.vpn.core.discovery.DiscoveryStatus
 import com.nod.vpn.core.engine.BuildCoreCapabilities
 import com.nod.vpn.core.engine.EngineCapabilityRegistry
 import com.nod.vpn.core.engine.EngineRegistryEntry
+import com.nod.vpn.core.engine.PreparationProgressState
 import com.nod.vpn.core.intelligence.AUTO_COUNTRY_CODE
 import com.nod.vpn.core.intelligence.CatalogSummary
 import com.nod.vpn.core.intelligence.CountryOption
@@ -150,10 +153,19 @@ class NodViewModel(application: Application) : AndroidViewModel(application) {
     private val _isProbingDiagnostics = MutableStateFlow(false)
     val isProbingDiagnostics: StateFlow<Boolean> = _isProbingDiagnostics.asStateFlow()
 
+    val preparationProgress: StateFlow<PreparationProgressState> = container.preparationEngine.progress
+
+    private val _tunnelPerformance = MutableStateFlow<TunnelPerformanceReport?>(null)
+    val tunnelPerformance: StateFlow<TunnelPerformanceReport?> = _tunnelPerformance.asStateFlow()
+
+    private val _isBenchmarkingPerformance = MutableStateFlow(false)
+    val isBenchmarkingPerformance: StateFlow<Boolean> = _isBenchmarkingPerformance.asStateFlow()
+
     private val _messages = MutableSharedFlow<String>(extraBufferCapacity = 8)
     val messages: SharedFlow<String> = _messages.asSharedFlow()
 
     private var edgeScanJob: Job? = null
+    private var prepareJob: Job? = null
 
     fun refreshOperator() {
         _currentOperator.value = OperatorDetector.detectCurrent(app)
@@ -183,6 +195,33 @@ class NodViewModel(application: Application) : AndroidViewModel(application) {
                 discoveryEngine.runFullDiscovery(useLocalTunnelProxy = false, validateTopLimit = 8)
             }
             _isRefreshingSubs.value = false
+        }
+    }
+
+    /**
+     * Workflow B: Manual server preparation ("آماده سازی سرور ها").
+     * Runs sequentially across configured servers without starting a VPN tunnel
+     * and without interrupting any active VPN connection.
+     */
+    fun prepareAllServers() {
+        if (preparationProgress.value.isPreparing || prepareJob?.isActive == true) return
+        prepareJob = viewModelScope.launch {
+            if (repository.getAllServers().isEmpty()) {
+                val useTunnel = vpnState.value.phase == VpnPhase.CONNECTED
+                runCatching {
+                    discoveryEngine.runFullDiscovery(useLocalTunnelProxy = useTunnel, validateTopLimit = 10)
+                }
+            }
+            val result = container.preparationEngine.prepareServersSequentially(
+                countryCodeFilter = null,
+                perServerTimeoutMs = 3000L,
+                maxCandidates = 40,
+                reuseFreshReadyWithinMs = 0L
+            )
+            val summary = result.summaryCountersFa ?: result.errorSummary
+            if (!summary.isNullOrBlank()) {
+                emitMessage(summary)
+            }
         }
     }
 
@@ -446,6 +485,48 @@ class NodViewModel(application: Application) : AndroidViewModel(application) {
             VpnStateHolder.update { it.copy(networkSnapshot = snap) }
             _diagnosticProbes.value = DiagnosticProbe.runAll()
             _isProbingDiagnostics.value = false
+        }
+    }
+
+    fun runPerformanceBenchmark() {
+        if (_isBenchmarkingPerformance.value) return
+        if (vpnState.value.phase != VpnPhase.CONNECTED) {
+            emitMessage("ابتدا به VPN متصل شوید تا سرعت واقعی داخل تونل سنجیده شود")
+            return
+        }
+        viewModelScope.launch {
+            _isBenchmarkingPerformance.value = true
+            val report = runCatching {
+                PerformanceDiagnosticEngine.benchmarkActiveTunnel(
+                    includeThroughputTest = true,
+                    timeoutMs = 6000
+                )
+            }.getOrNull()
+            _tunnelPerformance.value = report
+            _isBenchmarkingPerformance.value = false
+            if (report == null) {
+                emitMessage("تست سرعت داخل تونل با خطا مواجه شد")
+            } else {
+                val activeId = vpnState.value.activeServerId
+                if (activeId != null) {
+                    val existing = repository.getServerById(activeId)
+                    repository.saveServerPreparationResult(
+                        id = activeId,
+                        state = com.nod.vpn.data.model.ServerReadinessState.READY,
+                        preparedAt = System.currentTimeMillis(),
+                        delayMs = vpnState.value.activeDelayMs ?: report.ttfbMs.coerceAtLeast(1L),
+                        dnsLatencyMs = existing?.dnsLatencyMs,
+                        tcpLatencyMs = existing?.tcpLatencyMs,
+                        tlsLatencyMs = existing?.tlsLatencyMs,
+                        ttfbMs = report.ttfbMs.takeIf { it > 0L } ?: vpnState.value.activeDelayMs,
+                        downloadBps = report.downloadBps,
+                        uploadBps = report.uploadBps,
+                        packetLossPct = report.packetLossPct,
+                        failureReason = null,
+                        passed = report.ttfbMs > 0L
+                    )
+                }
+            }
         }
     }
 

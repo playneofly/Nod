@@ -31,6 +31,14 @@ enum class Protocol(val label: String, val scheme: String, val supportedByXrayCo
     }
 }
 
+@Serializable
+enum class ServerReadinessState(val labelFa: String) {
+    READY("آماده اتصال"),
+    PREPARING("در حال آماده سازی"),
+    FAILED("بررسی ناموفق"),
+    NEEDS_RECHECK("نیازمند بررسی مجدد")
+}
+
 @Entity(
     tableName = "server_configs",
     indices = [
@@ -59,13 +67,41 @@ data class ServerConfigEntity(
     val sni: String = "",
     val path: String = "",
     val chainTag: String? = null,
-    val isFavorite: Boolean = false
+    val isFavorite: Boolean = false,
+    val readinessState: String = ServerReadinessState.NEEDS_RECHECK.name,
+    val lastPreparedAt: Long? = null,
+    val dnsLatencyMs: Long? = null,
+    val tcpLatencyMs: Long? = null,
+    val tlsLatencyMs: Long? = null,
+    val ttfbMs: Long? = null,
+    val downloadBps: Long = 0L,
+    val uploadBps: Long = 0L,
+    val packetLossPct: Float = 0f,
+    val lastFailureReason: String? = null
 ) {
     val protocolEnum: Protocol
         get() = Protocol.entries.firstOrNull { it.name == protocol } ?: Protocol.VLESS
 
     val isUsable: Boolean
         get() = unsupportedReason.isNullOrBlank()
+
+    val readinessEnum: ServerReadinessState
+        get() = ServerReadinessState.entries.firstOrNull { it.name == readinessState }
+            ?: ServerReadinessState.NEEDS_RECHECK
+
+    fun effectiveReadiness(nowMs: Long = System.currentTimeMillis(), ttlMs: Long = DEFAULT_READINESS_TTL_MS): ServerReadinessState {
+        if (!isUsable) return ServerReadinessState.FAILED
+        val current = readinessEnum
+        if (current == ServerReadinessState.READY) {
+            val preparedAt = lastPreparedAt ?: return ServerReadinessState.NEEDS_RECHECK
+            if ((nowMs - preparedAt) > ttlMs) return ServerReadinessState.NEEDS_RECHECK
+        }
+        return current
+    }
+
+    companion object {
+        const val DEFAULT_READINESS_TTL_MS = 30L * 60_000L
+    }
 }
 
 @Entity(
@@ -196,5 +232,6 @@ data class VpnRuntimeState(
     val exitCountryNameFa: String? = null,
     val exitCountryFlag: String? = null,
     val pathsTimeline: List<com.nod.vpn.core.engine.PathTimelineEntry> = emptyList(),
-    val matrixTelemetry: com.nod.vpn.core.engine.MatrixTelemetry = com.nod.vpn.core.engine.MatrixTelemetry()
+    val matrixTelemetry: com.nod.vpn.core.engine.MatrixTelemetry = com.nod.vpn.core.engine.MatrixTelemetry(),
+    val preparationProgressText: String? = null
 )

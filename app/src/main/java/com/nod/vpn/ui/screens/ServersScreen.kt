@@ -71,6 +71,7 @@ import com.nod.vpn.core.intelligence.EndpointIntelligence
 import com.nod.vpn.data.edge.EdgeScanProgress
 import com.nod.vpn.data.model.EdgeScanResultEntity
 import com.nod.vpn.data.model.ServerConfigEntity
+import com.nod.vpn.data.model.ServerReadinessState
 import com.nod.vpn.ui.components.ProtocolBadge
 import com.nod.vpn.ui.components.TagChip
 import com.nod.vpn.ui.theme.JetBrainsMonoFontFamily
@@ -416,6 +417,14 @@ private fun ServerItemCard(
                                 label = if (eval.score > 0) "${eval.grade.labelFa} (${eval.score})" else eval.grade.labelFa,
                                 accent = gradeColor
                             )
+                            val readiness = server.effectiveReadiness()
+                            val readinessColor = when (readiness) {
+                                ServerReadinessState.READY -> scheme.primary
+                                ServerReadinessState.PREPARING -> scheme.tertiary
+                                ServerReadinessState.FAILED -> scheme.error
+                                ServerReadinessState.NEEDS_RECHECK -> scheme.onSurfaceVariant
+                            }
+                            TagChip(label = readiness.labelFa, accent = readinessColor)
                             val delay = server.lastDelayMs
                             val delayLabel = when {
                                 delay == null -> stringResource(R.string.servers_delay_untested)

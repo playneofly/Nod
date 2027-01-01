@@ -35,6 +35,13 @@ class AppContainer(application: Application) {
             xrayAvailable = coreCapabilities.xrayAvailable
         )
     }
+    val preparationEngine: com.nod.vpn.core.engine.ServerPreparationEngine by lazy {
+        com.nod.vpn.core.engine.ServerPreparationEngine(
+            repository = repository,
+            coreBridge = xrayCoreBridge,
+            xrayAvailable = coreCapabilities.xrayAvailable
+        )
+    }
 }
 
 class NodApplication : Application() {
@@ -55,6 +62,7 @@ class NodApplication : Application() {
         }
         appScope.launch {
             container.repository.seedBundledSourcesIfNeeded()
+            container.repository.expireStaleReadiness()
             if (settings.autoSourceRefresh && container.repository.getAllServers().isEmpty()) {
                 container.discoveryEngine.runFullDiscovery(useLocalTunnelProxy = false, validateTopLimit = 10)
             }

@@ -144,6 +144,10 @@ class XrayEngine(
         fragmentProfile = tuple.fragmentProfileId?.let(fragmentLookup),
         overrideAddress = tuple.overrideAddress,
         overrideSni = tuple.sni.takeIf { it.isNotBlank() },
-        overrideFingerprint = tuple.fingerprint
+        overrideFingerprint = tuple.fingerprint,
+        dnsServers = com.nod.vpn.core.network.SmartDnsManager.buildXrayDnsServers(
+            primaryDns = settings.primaryDns,
+            secondaryDns = settings.secondaryDns
+        )
     )
 }

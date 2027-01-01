@@ -68,6 +68,46 @@ class NodRepository(
         serverDao.recordFailure(id)
     }
 
+    suspend fun updateServerReadiness(id: Long, state: com.nod.vpn.data.model.ServerReadinessState) {
+        serverDao.updateReadinessState(id, state.name)
+    }
+
+    suspend fun saveServerPreparationResult(
+        id: Long,
+        state: com.nod.vpn.data.model.ServerReadinessState,
+        preparedAt: Long,
+        delayMs: Long,
+        dnsLatencyMs: Long?,
+        tcpLatencyMs: Long?,
+        tlsLatencyMs: Long?,
+        ttfbMs: Long?,
+        downloadBps: Long,
+        uploadBps: Long,
+        packetLossPct: Float,
+        failureReason: String?,
+        passed: Boolean
+    ) {
+        serverDao.savePreparationResult(
+            id = id,
+            state = state.name,
+            preparedAt = preparedAt,
+            delayMs = delayMs,
+            dnsLatencyMs = dnsLatencyMs,
+            tcpLatencyMs = tcpLatencyMs,
+            tlsLatencyMs = tlsLatencyMs,
+            ttfbMs = ttfbMs,
+            downloadBps = downloadBps,
+            uploadBps = uploadBps,
+            packetLossPct = packetLossPct,
+            failureReason = failureReason,
+            passed = passed
+        )
+    }
+
+    suspend fun expireStaleReadiness(ttlMs: Long = ServerConfigEntity.DEFAULT_READINESS_TTL_MS) {
+        serverDao.expireStaleReadiness(System.currentTimeMillis() - ttlMs)
+    }
+
     suspend fun setServerPinned(id: Long, pinned: Boolean) {
         serverDao.setPinned(id, pinned)
     }

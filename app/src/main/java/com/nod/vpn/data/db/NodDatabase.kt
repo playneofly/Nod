@@ -45,11 +45,54 @@ interface ServerConfigDao {
     @Query("UPDATE server_configs SET lastDelayMs = :delayMs, lastTestedAt = :testedAt WHERE id = :id")
     suspend fun updateDelay(id: Long, delayMs: Long, testedAt: Long = System.currentTimeMillis())
 
-    @Query("UPDATE server_configs SET successCount = successCount + 1, lastDelayMs = :delayMs, lastTestedAt = :testedAt WHERE id = :id")
+    @Query("UPDATE server_configs SET successCount = successCount + 1, lastDelayMs = :delayMs, lastTestedAt = :testedAt, readinessState = 'READY', lastPreparedAt = :testedAt, lastFailureReason = NULL WHERE id = :id")
     suspend fun recordSuccess(id: Long, delayMs: Long, testedAt: Long = System.currentTimeMillis())
 
-    @Query("UPDATE server_configs SET failCount = failCount + 1, lastDelayMs = -1, lastTestedAt = :testedAt WHERE id = :id")
+    @Query("UPDATE server_configs SET failCount = failCount + 1, lastDelayMs = -1, lastTestedAt = :testedAt, readinessState = 'FAILED' WHERE id = :id")
     suspend fun recordFailure(id: Long, testedAt: Long = System.currentTimeMillis())
+
+    @Query("UPDATE server_configs SET readinessState = :state WHERE id = :id")
+    suspend fun updateReadinessState(id: Long, state: String)
+
+    @Query(
+        "UPDATE server_configs SET " +
+            "readinessState = :state, " +
+            "lastPreparedAt = :preparedAt, " +
+            "lastTestedAt = :preparedAt, " +
+            "lastDelayMs = :delayMs, " +
+            "dnsLatencyMs = :dnsLatencyMs, " +
+            "tcpLatencyMs = :tcpLatencyMs, " +
+            "tlsLatencyMs = :tlsLatencyMs, " +
+            "ttfbMs = :ttfbMs, " +
+            "downloadBps = :downloadBps, " +
+            "uploadBps = :uploadBps, " +
+            "packetLossPct = :packetLossPct, " +
+            "lastFailureReason = :failureReason, " +
+            "successCount = CASE WHEN :passed THEN successCount + 1 ELSE successCount END, " +
+            "failCount = CASE WHEN :passed THEN failCount ELSE failCount + 1 END " +
+            "WHERE id = :id"
+    )
+    suspend fun savePreparationResult(
+        id: Long,
+        state: String,
+        preparedAt: Long,
+        delayMs: Long,
+        dnsLatencyMs: Long?,
+        tcpLatencyMs: Long?,
+        tlsLatencyMs: Long?,
+        ttfbMs: Long?,
+        downloadBps: Long,
+        uploadBps: Long,
+        packetLossPct: Float,
+        failureReason: String?,
+        passed: Boolean
+    )
+
+    @Query(
+        "UPDATE server_configs SET readinessState = 'NEEDS_RECHECK' " +
+            "WHERE readinessState = 'PREPARING' OR (readinessState = 'READY' AND (lastPreparedAt IS NULL OR lastPreparedAt < :staleBeforeMs))"
+    )
+    suspend fun expireStaleReadiness(staleBeforeMs: Long)
 
     @Query("UPDATE server_configs SET isPinned = :pinned WHERE id = :id")
     suspend fun setPinned(id: Long, pinned: Boolean)
@@ -190,7 +233,7 @@ interface ConnectionHistoryDao {
         EdgeScanResultEntity::class,
         ConnectionHistoryEntity::class
     ],
-    version = 3,
+    version = 4,
     exportSchema = false
 )
 abstract class NodDatabase : RoomDatabase() {
@@ -281,6 +324,21 @@ abstract class NodDatabase : RoomDatabase() {
             }
         }
 
+        val MIGRATION_3_4 = object : Migration(3, 4) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE server_configs ADD COLUMN readinessState TEXT NOT NULL DEFAULT 'NEEDS_RECHECK'")
+                db.execSQL("ALTER TABLE server_configs ADD COLUMN lastPreparedAt INTEGER")
+                db.execSQL("ALTER TABLE server_configs ADD COLUMN dnsLatencyMs INTEGER")
+                db.execSQL("ALTER TABLE server_configs ADD COLUMN tcpLatencyMs INTEGER")
+                db.execSQL("ALTER TABLE server_configs ADD COLUMN tlsLatencyMs INTEGER")
+                db.execSQL("ALTER TABLE server_configs ADD COLUMN ttfbMs INTEGER")
+                db.execSQL("ALTER TABLE server_configs ADD COLUMN downloadBps INTEGER NOT NULL DEFAULT 0")
+                db.execSQL("ALTER TABLE server_configs ADD COLUMN uploadBps INTEGER NOT NULL DEFAULT 0")
+                db.execSQL("ALTER TABLE server_configs ADD COLUMN packetLossPct REAL NOT NULL DEFAULT 0")
+                db.execSQL("ALTER TABLE server_configs ADD COLUMN lastFailureReason TEXT")
+            }
+        }
+
         @Volatile
         private var instance: NodDatabase? = null
 
@@ -291,7 +349,7 @@ abstract class NodDatabase : RoomDatabase() {
                     NodDatabase::class.java,
                     "nod_local.db"
                 )
-                    .addMigrations(MIGRATION_1_2, MIGRATION_2_3)
+                    .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4)
                     .build()
                     .also { instance = it }
             }

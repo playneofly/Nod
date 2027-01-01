@@ -106,7 +106,11 @@ class WarpEngine(
                 account = account,
                 routingProfile = settings.routingProfile,
                 fragmentProfile = null,
-                endpointOverride = endpoint
+                endpointOverride = endpoint,
+                dnsServers = com.nod.vpn.core.network.SmartDnsManager.buildXrayDnsServers(
+                    primaryDns = settings.primaryDns,
+                    secondaryDns = settings.secondaryDns
+                )
             )
             val ctrl = controller ?: coreBridge.newController(callbackHandler).also { controller = it }
             ctrl.startLoop(configJson, 0)
@@ -139,7 +143,7 @@ class WarpEngine(
         return if (check.passed) check.delayMs else -1L
     }
 
-    private fun resolveEndpoint(tuple: CandidateTuple, account: WarpAccount): String {
+    private suspend fun resolveEndpoint(tuple: CandidateTuple, account: WarpAccount): String {
         val rawHost = tuple.overrideAddress?.takeIf { it.isNotBlank() } ?: tuple.hostOrIp
         val resolved = coreBridge.resolveHostIp(rawHost) ?: rawHost
         val formattedHost = if (resolved.contains(":") && !resolved.startsWith("[")) "[$resolved]" else resolved

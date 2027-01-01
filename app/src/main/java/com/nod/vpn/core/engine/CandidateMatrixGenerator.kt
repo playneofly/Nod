@@ -129,7 +129,9 @@ class CandidateMatrixGenerator {
             }
         }
 
-        // Tier 1: Diverse beam — spread across enabled engines & protocols
+        // Tier 1: Diverse beam — prioritize READY servers ranked by composite performance score,
+        // never elevating FAILED servers above verified ready endpoints
+        val nowMs = System.currentTimeMillis()
         val usableServers = scopedServers.filter {
             if (!it.isUsable) {
                 totalRaw++
@@ -139,7 +141,16 @@ class CandidateMatrixGenerator {
                 true
             }
         }.sortedWith(
-            compareByDescending<ServerConfigEntity> { it.successCount - it.failCount }
+            compareBy<com.nod.vpn.data.model.ServerConfigEntity> { srv ->
+                when (srv.effectiveReadiness(nowMs)) {
+                    com.nod.vpn.data.model.ServerReadinessState.READY -> 0
+                    com.nod.vpn.data.model.ServerReadinessState.NEEDS_RECHECK -> 1
+                    com.nod.vpn.data.model.ServerReadinessState.PREPARING -> 2
+                    com.nod.vpn.data.model.ServerReadinessState.FAILED -> 3
+                }
+            }
+                .thenByDescending { com.nod.vpn.core.evaluation.ServerEvaluationEngine.evaluateEntity(it, nowMs).score }
+                .thenByDescending { it.successCount - it.failCount }
                 .thenBy { if (it.lastDelayMs != null && it.lastDelayMs > 0) it.lastDelayMs else Long.MAX_VALUE }
                 .thenBy { if (it.security == "reality" || it.security == "tls" || it.transport == "hysteria") 0 else 1 }
         )

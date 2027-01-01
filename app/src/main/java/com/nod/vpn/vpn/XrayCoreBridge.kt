@@ -63,14 +63,8 @@ class XrayCoreBridge(private val context: Context) {
      * Resolves a hostname to a concrete IP via Android's system resolver so Go's
      * probe instance (which strips the Xray dns module) never falls back to 127.0.0.1:53.
      */
-    fun resolveHostIp(host: String): String? {
-        val clean = host.trim('[', ']')
-        if (clean.isBlank() || isNumericIp(clean)) return clean.takeIf { it.isNotBlank() }
-        return runCatching {
-            val all = InetAddress.getAllByName(clean)
-            all.firstOrNull { it is Inet4Address }?.hostAddress ?: all.firstOrNull()?.hostAddress
-        }.getOrNull()
-    }
+    suspend fun resolveHostIp(host: String): String? =
+        com.nod.vpn.core.network.SmartDnsManager.resolveHost(host).resolvedIp
 
     suspend fun measureConfigDelayDetailed(
         config: ServerConfigEntity,
@@ -83,7 +77,8 @@ class XrayCoreBridge(private val context: Context) {
         try {
             ensureInitialized()
             val targetHost = options.overrideAddress?.takeIf { it.isNotBlank() } ?: config.address
-            val resolvedIp = resolveHostIp(targetHost)
+            val dnsResult = com.nod.vpn.core.network.SmartDnsManager.resolveHost(targetHost)
+            val resolvedIp = dnsResult.resolvedIp
                 ?: return@withContext CoreDelayOutcome(-1L, "DNS lookup failed for $targetHost")
 
             // Fast TCP reachability check before spinning up a full Xray-core instance

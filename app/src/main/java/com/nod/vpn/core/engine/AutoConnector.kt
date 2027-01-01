@@ -164,14 +164,15 @@ class AutoConnector(
         onProgress: () -> Unit
     ): ProbeResult? = coroutineScope {
         val semaphore = Semaphore(maxParallel.coerceIn(1, MAX_PARALLEL_PROBES))
-        val firstWinner = CompletableDeferred<ProbeResult?>()
+        val firstWinnerSignal = CompletableDeferred<ProbeResult?>()
+        val winners = java.util.Collections.synchronizedList(mutableListOf<ProbeResult>())
         val remaining = AtomicInteger(batch.size)
 
         val jobs = batch.map { tuple ->
             launch(Dispatchers.IO) {
                 try {
                     val result = semaphore.withPermit {
-                        if (firstWinner.isCompleted) return@withPermit null
+                        if (firstWinnerSignal.isCompleted && (isTier0 || winners.size >= 3)) return@withPermit null
                         timelineMap[tuple.canonicalKey] = PathTimelineEntry(
                             tupleKey = tuple.canonicalKey,
                             displayName = tuple.displayName,
@@ -192,6 +193,7 @@ class AutoConnector(
                     if (result != null) {
                         if (result.success) {
                             if (isTier0) cacheHits.incrementAndGet()
+                            winners.add(result)
                             timelineMap[tuple.canonicalKey] = PathTimelineEntry(
                                 tupleKey = tuple.canonicalKey,
                                 displayName = tuple.displayName,
@@ -202,7 +204,7 @@ class AutoConnector(
                                 delayMs = result.delayMs
                             )
                             onProgress()
-                            firstWinner.complete(result)
+                            firstWinnerSignal.complete(result)
                         } else {
                             timelineMap[tuple.canonicalKey] = PathTimelineEntry(
                                 tupleKey = tuple.canonicalKey,
@@ -232,16 +234,31 @@ class AutoConnector(
                     )
                     onProgress()
                 } finally {
-                    if (remaining.decrementAndGet() == 0 && !firstWinner.isCompleted) {
-                        firstWinner.complete(null)
+                    if (remaining.decrementAndGet() == 0 && !firstWinnerSignal.isCompleted) {
+                        firstWinnerSignal.complete(null)
                     }
                 }
             }
         }
 
-        val winner = firstWinner.await()
+        val first = firstWinnerSignal.await()
+        if (first != null && !isTier0 && batch.size > 1 && remaining.get() > 0) {
+            // Brief 220ms race window so a slightly slower-starting low-overhead node (e.g. Hysteria2/Reality)
+            // can outscore a congested first responder without delaying connection UX.
+            delay(220L)
+        }
         jobs.forEach { it.cancel() }
-        winner
+        synchronized(winners) {
+            winners.minByOrNull { compositeRankPenalty(it) } ?: first
+        }
+    }
+
+    private fun compositeRankPenalty(res: ProbeResult): Long {
+        val baseDelay = res.delayMs.coerceAtLeast(1L)
+        val efficiencyBonusMs = (com.nod.vpn.core.evaluation.ServerEvaluationEngine.protocolEfficiencyScore(
+            res.tuple.protocol, res.tuple.security, res.tuple.transport
+        ) * 18f).toLong()
+        return (baseDelay - efficiencyBonusMs).coerceAtLeast(1L)
     }
 
     fun computeConcurrencyBudget(dataSaver: Boolean, batteryPercent: Int): Int = when {

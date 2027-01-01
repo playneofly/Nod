@@ -31,7 +31,9 @@ data class XrayBuildOptions(
     val overridePort: Int? = null,
     val overrideSni: String? = null,
     val overrideFingerprint: String? = null,
-    val dialerProxyTag: String? = null
+    val dialerProxyTag: String? = null,
+    val dnsServers: List<String> = emptyList(),
+    val blockUdp443: Boolean? = null
 )
 
 object XrayConfigBuilder {
@@ -64,7 +66,15 @@ object XrayConfigBuilder {
         outbounds.add(buildDnsOutbound())
         outbounds.add(buildBlockOutbound())
 
-        return encodeFullConfig(outbounds = outbounds, routingProfile = options.routingProfile)
+        val shouldBlockUdp443 = options.blockUdp443
+            ?: (config.protocolEnum != Protocol.HYSTERIA2 && config.protocolEnum != Protocol.WIREGUARD)
+
+        return encodeFullConfig(
+            outbounds = outbounds,
+            routingProfile = options.routingProfile,
+            dnsServers = options.dnsServers,
+            blockUdp443 = shouldBlockUdp443
+        )
     }
 
     /**
@@ -142,7 +152,8 @@ object XrayConfigBuilder {
         account: WarpAccount,
         routingProfile: RoutingProfile = RoutingProfile.IRAN_DIRECT,
         fragmentProfile: FragmentProfile? = null,
-        endpointOverride: String? = null
+        endpointOverride: String? = null,
+        dnsServers: List<String> = emptyList()
     ): String {
         val outbounds = mutableListOf<JsonObject>()
         outbounds.add(buildWarpOutbound(account, endpointOverride))
@@ -150,7 +161,12 @@ object XrayConfigBuilder {
         outbounds.add(buildDnsOutbound())
         outbounds.add(buildBlockOutbound())
 
-        return encodeFullConfig(outbounds = outbounds, routingProfile = routingProfile)
+        return encodeFullConfig(
+            outbounds = outbounds,
+            routingProfile = routingProfile,
+            dnsServers = dnsServers,
+            blockUdp443 = false
+        )
     }
 
     fun buildWarpProbeConfig(
@@ -193,7 +209,7 @@ object XrayConfigBuilder {
                         })
                     })
                 })
-                put("mtu", 1280)
+                put("mtu", 1380)
                 if (account.reserved.size == 3) {
                     put("reserved", buildJsonArray {
                         account.reserved.forEach { add(JsonPrimitive(it)) }
@@ -216,8 +232,13 @@ object XrayConfigBuilder {
 
     private fun encodeFullConfig(
         outbounds: List<JsonObject>,
-        routingProfile: RoutingProfile
+        routingProfile: RoutingProfile,
+        dnsServers: List<String> = emptyList(),
+        blockUdp443: Boolean = false
     ): String {
+        val resolvedDns = dnsServers.ifEmpty {
+            listOf("tcp://1.1.1.1", "tcp://8.8.8.8", "https://1.1.1.1/dns-query", "https://dns.google/dns-query")
+        }
         val root = buildJsonObject {
             put("log", buildJsonObject {
                 put("loglevel", "none")
@@ -254,18 +275,24 @@ object XrayConfigBuilder {
             })
             put("outbounds", JsonArray(outbounds))
             put("dns", buildJsonObject {
+                put("queryStrategy", "UseIPv4")
+                put("disableCache", false)
+                put("disableFallback", false)
                 put("servers", buildJsonArray {
-                    add(JsonPrimitive("tcp://1.1.1.1"))
-                    add(JsonPrimitive("tcp://8.8.8.8"))
+                    resolvedDns.forEach { add(JsonPrimitive(it)) }
                 })
             })
-            put("routing", buildRouting(routingProfile))
+            put("routing", buildRouting(routingProfile, blockUdp443 = blockUdp443))
         }
         return json.encodeToString(JsonObject.serializer(), root)
     }
 
-    private fun buildRouting(profile: RoutingProfile): JsonObject = buildJsonObject {
-        put("domainStrategy", if (profile == RoutingProfile.SURVIVAL) "AsIs" else "IPIfNonMatch")
+    private fun buildRouting(
+        profile: RoutingProfile,
+        blockUdp443: Boolean = false
+    ): JsonObject = buildJsonObject {
+        // AsIs avoids redundant per-domain remote DNS re-resolution before forwarding to proxy
+        put("domainStrategy", "AsIs")
         put("rules", buildJsonArray {
             add(buildJsonObject {
                 put("type", "field")
@@ -273,6 +300,15 @@ object XrayConfigBuilder {
                 put("port", "53")
                 put("outboundTag", "dns-out")
             })
+            if (blockUdp443) {
+                // Force browsers/Instagram on TCP proxies to fall back immediately to HTTP/2 over TLS
+                add(buildJsonObject {
+                    put("type", "field")
+                    put("network", "udp")
+                    put("port", "443")
+                    put("outboundTag", "block")
+                })
+            }
             add(buildJsonObject {
                 put("type", "field")
                 put("ip", buildJsonArray {
@@ -323,7 +359,8 @@ object XrayConfigBuilder {
         put("tag", "direct")
         put("streamSettings", buildJsonObject {
             put("sockopt", buildJsonObject {
-                put("domainStrategy", "UseIP")
+                put("domainStrategy", "UseIPv4")
+                put("tcpNoDelay", true)
             })
         })
     }
@@ -763,11 +800,14 @@ object XrayConfigBuilder {
                 })
             }
 
-            if (!options.dialerProxyTag.isNullOrBlank()) {
-                put("sockopt", buildJsonObject {
+            put("sockopt", buildJsonObject {
+                put("tcpFastOpen", true)
+                put("tcpKeepAliveInterval", 30)
+                put("tcpNoDelay", true)
+                if (!options.dialerProxyTag.isNullOrBlank()) {
                     put("dialerProxy", options.dialerProxyTag)
-                })
-            }
+                }
+            })
         }
     }
 }

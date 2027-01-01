@@ -25,6 +25,7 @@ import com.nod.vpn.R
 import com.nod.vpn.core.diagnostics.DiagnosticCause
 import com.nod.vpn.core.diagnostics.DiagnosticEngine
 import com.nod.vpn.core.diagnostics.DiagnosticFinding
+import com.nod.vpn.core.diagnostics.PerformanceDiagnosticEngine
 import com.nod.vpn.core.engine.AutoConnector
 import com.nod.vpn.core.engine.CandidateStatus
 import com.nod.vpn.core.engine.CandidateTuple
@@ -42,9 +43,11 @@ import com.nod.vpn.core.network.ExitIpChecker
 import com.nod.vpn.core.network.NetworkEnvironment
 import com.nod.vpn.core.network.NetworkIntelligenceEngine
 import com.nod.vpn.core.network.NetworkSnapshot
+import com.nod.vpn.core.network.SmartDnsManager
 import com.nod.vpn.data.model.ConnectionHistoryEntity
 import com.nod.vpn.data.model.OperatorInfo
 import com.nod.vpn.data.model.Protocol
+import com.nod.vpn.data.model.ServerReadinessState
 import com.nod.vpn.data.model.VpnPhase
 import com.nod.vpn.data.network.OperatorDetector
 import com.nod.vpn.data.settings.EngineId
@@ -264,14 +267,22 @@ class NodVpnService : VpnService() {
         val countryHasNodes = targetCountry == AUTO_COUNTRY_CODE ||
             servers.any { it.isUsable && EndpointIntelligence.extractCountry(it.name)?.code == targetCountry }
 
-        // Step 2: Silently refresh real relay pools if local cache is empty or lacks the chosen country
+        // Step 2: Benchmark DNS resolvers early so Xray routing uses the fastest responsive DNS
+        runCatching {
+            SmartDnsManager.benchmarkResolvers(
+                primaryDns = settings.primaryDns,
+                secondaryDns = settings.secondaryDns
+            )
+        }
+
+        // Step 3: Silently refresh real relay pools if local cache is empty or lacks the chosen country
         if ((servers.isEmpty() || !countryHasNodes) && (netSnap.globalInternetReachable || netSnap.intranetReachable)) {
             VpnStateHolder.update { it.copy(statusText = "در حال به‌روزرسانی لیست کشورها…") }
             runCatching { container.discoveryEngine.runFullDiscovery(useLocalTunnelProxy = false, validateTopLimit = 20) }
             servers = repository.getAllServers()
         }
 
-        // Step 3: In AUTO mode, silently provision a real free Cloudflare WARP account once (zero user setup)
+        // Step 4: In AUTO mode, silently provision a real free Cloudflare WARP account once (zero user setup)
         if (targetCountry == AUTO_COUNTRY_CODE && requestedServerId == null && warpAccount == null && netSnap.globalInternetReachable) {
             VpnStateHolder.update { it.copy(statusText = "در حال آماده‌سازی مسیر هوشمند…") }
             val reg = runCatching { WarpRegistrar.registerFreeAccount() }.getOrNull()
@@ -280,6 +291,42 @@ class NodVpnService : VpnService() {
                 warpAccount = reg.account
             }
         }
+
+        // Step 5 (Workflow A): Automatic sequential server preparation BEFORE starting VPN tunnel
+        // If user already ran "آماده سازی سرور ها" within the 30-min cache window, this reuses cached READY servers immediately.
+        if (!isSwitchAttempt && requestedServerId == null) {
+            val prepOutcome = container.preparationEngine.prepareServersSequentially(
+                countryCodeFilter = targetCountry,
+                perServerTimeoutMs = 3000L,
+                maxCandidates = 24,
+                reuseFreshReadyWithinMs = com.nod.vpn.data.model.ServerConfigEntity.DEFAULT_READINESS_TTL_MS,
+                onStepProgress = { p ->
+                    if (p.isPreparing) {
+                        VpnStateHolder.update { cur ->
+                            cur.copy(
+                                phase = VpnPhase.TESTING,
+                                statusText = p.progressMessageFa ?: "در حال آماده سازی سرورها…",
+                                preparationProgressText = p.progressMessageFa,
+                                testedCount = p.currentIndex,
+                                totalToTest = p.totalCount
+                            )
+                        }
+                    }
+                }
+            )
+            if (manualDisconnect) return
+            servers = repository.getAllServers()
+            val summaryNote = prepOutcome.summaryCountersFa
+            if (summaryNote != null) {
+                VpnStateHolder.update { it.copy(preparationProgressText = summaryNote) }
+            }
+        }
+
+        val nowMs = System.currentTimeMillis()
+        val readyServers = servers.filter {
+            it.isUsable && it.effectiveReadiness(nowMs) == ServerReadinessState.READY
+        }
+        val candidateServers = if (requestedServerId != null) servers else readyServers
 
         val memory = repository.getTopWorkingTuples(operator.key)
         val edges = repository.getBestEdgesForOperator(operator.key)
@@ -297,7 +344,7 @@ class NodVpnService : VpnService() {
         }
 
         val matrix = matrixGenerator.generateInitialMatrix(
-            servers = servers,
+            servers = candidateServers,
             memory = memory,
             edges = edges,
             settings = settings,
@@ -313,7 +360,7 @@ class NodVpnService : VpnService() {
                 val cInfo = EndpointIntelligence.countryByCode(targetCountry)
                 val label = cInfo?.let { "${it.flag} ${it.nameFa}" } ?: targetCountry
                 failAndStop(
-                    "در حال حاضر مسیری برای $label در دسترس نیست. حالت «خودکار» را انتخاب کنید یا لحظه‌ای دیگر دوباره تلاش کنید."
+                    "در حال حاضر سرور آماده‌ای برای $label در دسترس نیست. حالت «خودکار» را انتخاب کنید یا دوباره آماده سازی را بزنید."
                 )
                 return
             }
@@ -551,6 +598,7 @@ class NodVpnService : VpnService() {
                     connectedAtEpochMs = connectedNow,
                     failoverCount = failoverCount,
                     errorMessage = null,
+                    preparationProgressText = null,
                     coreVersion = container.coreCapabilities.xrayVersion
                 )
             }
@@ -591,6 +639,40 @@ class NodVpnService : VpnService() {
                     )
                 }
             }
+
+            // Record one-shot real tunnel TTFB & throughput telemetry into Room for future ranking
+            if (!settings.dataSaver && tuple.serverId != null) {
+                serviceScope.launch {
+                    delay(2000L)
+                    if (manualDisconnect || activeTuple?.canonicalKey != tuple.canonicalKey) return@launch
+                    val report = runCatching {
+                        PerformanceDiagnosticEngine.benchmarkActiveTunnel(
+                            proxyType = if (httpPort != null) java.net.Proxy.Type.HTTP else java.net.Proxy.Type.SOCKS,
+                            proxyPort = httpPort ?: engine.capabilities.localSocksPort,
+                            includeThroughputTest = true,
+                            timeoutMs = 5500
+                        )
+                    }.getOrNull() ?: return@launch
+                    if (manualDisconnect || activeTuple?.canonicalKey != tuple.canonicalKey) return@launch
+                    val existing = repository.getServerById(tuple.serverId)
+                    repository.saveServerPreparationResult(
+                        id = tuple.serverId,
+                        state = ServerReadinessState.READY,
+                        preparedAt = System.currentTimeMillis(),
+                        delayMs = finalDelay,
+                        dnsLatencyMs = existing?.dnsLatencyMs,
+                        tcpLatencyMs = existing?.tcpLatencyMs,
+                        tlsLatencyMs = existing?.tlsLatencyMs,
+                        ttfbMs = report.ttfbMs.takeIf { it > 0L } ?: finalDelay,
+                        downloadBps = report.downloadBps,
+                        uploadBps = report.uploadBps,
+                        packetLossPct = report.packetLossPct,
+                        failureReason = null,
+                        passed = true
+                    )
+                }
+            }
+
             startSpeedMonitor()
             startHealthMonitor(tuple, operator)
             if (settings.backgroundFasterSearch && !settings.dataSaver) {
@@ -897,7 +979,7 @@ class NodVpnService : VpnService() {
 
         private const val NOTIFICATION_CHANNEL_ID = "nod_vpn_status"
         private const val NOTIFICATION_ID = 1001
-        private const val HEALTH_CHECK_INTERVAL_MS = 20_000L
+        private const val HEALTH_CHECK_INTERVAL_MS = 25_000L
         private const val MAX_CONSECUTIVE_FAILURES = 2
 
         fun startConnect(context: Context, serverId: Long? = null) {

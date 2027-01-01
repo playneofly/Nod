@@ -18,6 +18,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.BugReport
 import androidx.compose.material.icons.rounded.NetworkCheck
+import androidx.compose.material.icons.rounded.Speed
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
@@ -33,8 +34,11 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import com.nod.vpn.core.diagnostics.BottleneckType
+import com.nod.vpn.core.diagnostics.TunnelPerformanceReport
 import com.nod.vpn.core.engine.BuildCoreCapabilities
 import com.nod.vpn.data.diagnostics.ReachabilityProbeItem
+import com.nod.vpn.data.model.VpnPhase
 import com.nod.vpn.data.model.VpnRuntimeState
 import com.nod.vpn.ui.components.TagChip
 import com.nod.vpn.ui.theme.JetBrainsMonoFontFamily
@@ -45,7 +49,10 @@ fun DiagnosticsScreen(
     vpnState: VpnRuntimeState,
     probes: List<ReachabilityProbeItem>,
     isProbing: Boolean,
+    tunnelPerformance: TunnelPerformanceReport? = null,
+    isBenchmarkingPerformance: Boolean = false,
     onRunProbes: () -> Unit,
+    onRunPerformanceBenchmark: () -> Unit = {},
     onCopyReport: () -> Unit,
     onBack: () -> Unit
 ) {
@@ -131,6 +138,84 @@ fun DiagnosticsScreen(
                 modifier = Modifier.fillMaxWidth()
             ) {
                 Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text("تحلیل عملکرد و گلوگاه داخل تونل", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+                    Text(
+                        text = "اندازه‌گیری واقعی TTFB، سرعت دانلود و آپلود، اتلاف بسته و دسترسی گوگل و اینستاگرام از داخل تونل فعال.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = scheme.onSurfaceVariant
+                    )
+                    Button(
+                        onClick = onRunPerformanceBenchmark,
+                        enabled = !isBenchmarkingPerformance && vpnState.phase == VpnPhase.CONNECTED,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("diag_benchmark_button")
+                    ) {
+                        if (isBenchmarkingPerformance) {
+                            CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp, color = scheme.onPrimary)
+                        } else {
+                            Icon(Icons.Rounded.Speed, contentDescription = null, modifier = Modifier.size(18.dp))
+                        }
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text(
+                            if (vpnState.phase == VpnPhase.CONNECTED) "تست سرعت و عملکرد واقعی" else "ابتدا به VPN متصل شوید"
+                        )
+                    }
+                    if (tunnelPerformance != null) {
+                        DiagRow(
+                            label = "گلوگاه تشخیص‌داده‌شده",
+                            value = tunnelPerformance.bottleneck.labelFa,
+                            ok = tunnelPerformance.bottleneck == BottleneckType.HEALTHY
+                        )
+                        Text(
+                            text = tunnelPerformance.bottleneck.summaryFa,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = scheme.onSurfaceVariant
+                        )
+                        DiagRow(
+                            label = "TTFB میانه",
+                            value = if (tunnelPerformance.ttfbMs > 0) "${tunnelPerformance.ttfbMs} ms" else "ناموفق",
+                            ok = tunnelPerformance.ttfbMs in 1..1500
+                        )
+                        DiagRow(
+                            label = "سرعت دانلود واقعی",
+                            value = formatThroughput(tunnelPerformance.downloadBps),
+                            ok = tunnelPerformance.downloadBps >= 250_000L
+                        )
+                        DiagRow(
+                            label = "سرعت آپلود واقعی",
+                            value = formatThroughput(tunnelPerformance.uploadBps),
+                            ok = tunnelPerformance.uploadBps >= 80_000L
+                        )
+                        DiagRow(
+                            label = "اتلاف بسته / نوسان",
+                            value = "${tunnelPerformance.packetLossPct.toInt()}% • ${tunnelPerformance.jitterMs} ms",
+                            ok = tunnelPerformance.packetLossPct < 15f
+                        )
+                        DiagRow(
+                            label = "امتیاز پایداری",
+                            value = "${tunnelPerformance.stabilityScore}/100",
+                            ok = tunnelPerformance.stabilityScore >= 60
+                        )
+                        tunnelPerformance.destinationChecks.forEach { dest ->
+                            DiagRow(
+                                label = dest.name,
+                                value = if (dest.reachable) "${dest.ttfbMs} ms (${dest.httpCode})" else dest.note,
+                                ok = dest.reachable
+                            )
+                        }
+                    }
+                }
+            }
+        }
+
+        item {
+            Card(
+                colors = CardDefaults.cardColors(containerColor = scheme.surface),
+                border = BorderStroke(1.dp, scheme.outlineVariant),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     Text("آزمایش‌های دسترسی شبکه", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
                     Text(
                         text = "این آزمایش‌ها صرفاً تشخیصی هستند و به معنای برقرار بودن تونل VPN نیستند.",
@@ -203,4 +288,11 @@ private fun DiagRow(label: String, value: String, ok: Boolean) {
             color = if (ok) scheme.primary else scheme.error
         )
     }
+}
+
+private fun formatThroughput(bytesPerSec: Long): String = when {
+    bytesPerSec <= 0L -> "سنجش‌نشده"
+    bytesPerSec >= 1_048_576L -> "%.2f MB/s".format(bytesPerSec / 1_048_576f)
+    bytesPerSec >= 1024L -> "${bytesPerSec / 1024L} KB/s"
+    else -> "$bytesPerSec B/s"
 }
