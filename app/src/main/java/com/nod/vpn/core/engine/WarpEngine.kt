@@ -122,7 +122,7 @@ class WarpEngine(
         val running = runCatching { ctrl.isRunning }.getOrDefault(false)
         if (!running) return -1L
         val fromCore = withTimeoutOrNull(timeoutMs) {
-            runCatching { ctrl.measureDelay(XrayConfigBuilder.DELAY_TEST_URL) }.getOrDefault(-1L)
+            runCatching { ctrl.measureDelay(XrayConfigBuilder.DELAY_TEST_URL, timeoutMs) }.getOrDefault(-1L)
         } ?: -1L
         if (fromCore > 0L) return fromCore
         val check = ConnectivityVerifier.verifyThroughLocalProxy(timeoutMs = timeoutMs.toInt().coerceIn(2000, 7000))
