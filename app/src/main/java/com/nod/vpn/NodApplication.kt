@@ -41,7 +41,13 @@ class NodApplication : Application() {
             it.copy(coreVersion = container.coreCapabilities.xrayVersion ?: container.xrayCoreBridge.getCoreVersion())
         }
         appScope.launch {
-            container.repository.seedBundledSourcesIfNeeded()
+            // Seed the bundled catalog first, then fetch it automatically. The old asset was
+            // a bare JSON array while SourceManager expects { version, sources }, so the
+            // catalog silently decoded to an empty list and users saw zero sources.
+            runCatching {
+                container.repository.seedBundledSourcesIfNeeded()
+                container.repository.refreshAllSubscriptions()
+            }
         }
     }
 }
