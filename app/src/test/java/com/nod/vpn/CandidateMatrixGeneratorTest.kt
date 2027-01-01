@@ -22,7 +22,7 @@ class CandidateMatrixGeneratorTest {
         EngineId.WARP to EngineCapabilities(EngineId.WARP, availableInBuild = true),
         EngineId.PSIPHON to EngineCapabilities(EngineId.PSIPHON, availableInBuild = false, unsupportedReason = "UNSUPPORTED_BY_CORE"),
         EngineId.TOR to EngineCapabilities(EngineId.TOR, availableInBuild = false, unsupportedReason = "UNSUPPORTED_BY_CORE"),
-        EngineId.DNS_TUNNEL to EngineCapabilities(EngineId.DNS_TUNNEL, availableInBuild = false, unsupportedReason = "UNSUPPORTED_BY_CORE")
+        EngineId.DNSTT to EngineCapabilities(EngineId.DNSTT, availableInBuild = false, unsupportedReason = "UNSUPPORTED_BY_CORE")
     )
 
     @Test
