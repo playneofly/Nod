@@ -51,8 +51,8 @@ data class BuildCoreCapabilities(
             localSocksPort = 9050,
             localHttpPort = null
         )
-        EngineId.DNS_TUNNEL -> EngineCapabilities(
-            engineId = EngineId.DNS_TUNNEL,
+        EngineId.DNSTT -> EngineCapabilities(
+            engineId = EngineId.DNSTT,
             availableInBuild = dnsttBinaryAvailable && tun2SocksAvailable,
             unsupportedReason = if (!dnsttBinaryAvailable) "UNSUPPORTED_BY_CORE: باینری libdnstt.so در بیلد موجود نیست" else null,
             supportedProtocols = setOf("DNSTT"),
