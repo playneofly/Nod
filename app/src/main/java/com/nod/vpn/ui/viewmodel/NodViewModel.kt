@@ -210,7 +210,7 @@ class NodViewModel(application: Application) : AndroidViewModel(application) {
                 urlInput = url,
                 mirrorGroup = mirrorGroup,
                 fetchNow = true,
-                customMirrors = settings.value.customMirrors,
+                customMirrors = settings.value.userMirrors,
                 useLocalTunnelProxy = useTunnel
             )
             _isRefreshingSubs.value = false
@@ -240,7 +240,7 @@ class NodViewModel(application: Application) : AndroidViewModel(application) {
             val useTunnel = vpnState.value.phase == VpnPhase.CONNECTED
             val res = repository.refreshSubscription(
                 subscriptionId = id,
-                customMirrors = settings.value.customMirrors,
+                customMirrors = settings.value.userMirrors,
                 useLocalTunnelProxy = useTunnel
             )
             _isRefreshingSubs.value = false
@@ -260,7 +260,7 @@ class NodViewModel(application: Application) : AndroidViewModel(application) {
             _isRefreshingSubs.value = true
             val useTunnel = vpnState.value.phase == VpnPhase.CONNECTED
             val (okCount, totalConfigs) = repository.refreshAllSubscriptions(
-                customMirrors = settings.value.customMirrors,
+                customMirrors = settings.value.userMirrors,
                 useLocalTunnelProxy = useTunnel
             )
             _isRefreshingSubs.value = false
@@ -400,12 +400,12 @@ class NodViewModel(application: Application) : AndroidViewModel(application) {
     // Settings mutators
     fun setThemeMode(mode: AppThemeMode) = settingsStore.update { it.copy(themeMode = mode) }
     fun setRoutingProfile(profile: RoutingProfile) = settingsStore.update { it.copy(routingProfile = profile) }
-    fun setDataSaver(enabled: Boolean) = settingsStore.update { it.copy(dataSaver = enabled) }
+    fun setDataSaver(enabled: Boolean) = settingsStore.update { it.copy(dataSaverEnabled = enabled) }
     fun setBackgroundSearch(enabled: Boolean) = settingsStore.update { it.copy(backgroundFasterSearch = enabled) }
     fun setAutoReconnect(enabled: Boolean) = settingsStore.update { it.copy(autoReconnectOnNetworkSwitch = enabled) }
     fun setKillSwitchHint(enabled: Boolean) = settingsStore.update { it.copy(killSwitchEnabled = enabled) }
     fun toggleEngineEnabled(engineId: EngineId) = settingsStore.update { current ->
-        val next = current.enabledEngines.toMutableSet()
+        val next = current.enabledEngines.toMutableList()
         if (engineId in next && next.size > 1) next.remove(engineId) else next.add(engineId)
         current.copy(enabledEngines = next)
     }
@@ -422,7 +422,7 @@ class NodViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun updatePsiphonOverrides(ip: String, sni: String) = settingsStore.update {
-        it.copy(psiphonManualCdnIp = ip.trim(), psiphonManualSni = sni.trim())
+        it.copy(psiphonManualIp = ip.trim(), psiphonManualSni = sni.trim())
     }
 
     fun updateTorBridges(bridges: String) = settingsStore.update {
@@ -435,14 +435,14 @@ class NodViewModel(application: Application) : AndroidViewModel(application) {
 
     fun updateCustomMirrors(rawLines: String) = settingsStore.update {
         val mirrors = rawLines.lines().map { l -> l.trim() }.filter { l -> l.startsWith("https://") }
-        it.copy(customMirrors = mirrors)
+        it.copy(userMirrors = mirrors)
     }
 
     fun updateDnsTunnelSettings(optIn: Boolean, domain: String, resolver: String) = settingsStore.update {
         it.copy(
-            enableDnsTunnelOptIn = optIn,
-            dnsTunnelDomain = domain.trim(),
-            dnsTunnelResolver = resolver.trim().ifBlank { "1.1.1.1" }
+            dnsttOptInEnabled = optIn,
+            dnsttDomain = domain.trim(),
+            dnsttResolver = resolver.trim().ifBlank { "1.1.1.1" }
         )
     }
 
