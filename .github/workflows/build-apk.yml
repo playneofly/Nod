@@ -26,6 +26,7 @@ concurrency:
 env:
   ANDROID_COMPILE_SDK: "36"
   ANDROID_BUILD_TOOLS: "36.0.0"
+  ANDROID_NDK_VERSION: "28.2.13676358"
   GRADLE_VERSION: "9.3.1"
   GRADLE_OPTS: "-Dorg.gradle.jvmargs=-Xmx3072m -Dfile.encoding=UTF-8"
 
@@ -50,17 +51,20 @@ jobs:
           accept-android-sdk-licenses: true
           packages: platform-tools
 
-      - name: Install required Android SDK packages
+      - name: Install required Android SDK & NDK packages
         run: |
           set -euo pipefail
           yes | sdkmanager --licenses > /dev/null || true
           sdkmanager \
             "platform-tools" \
             "platforms;android-${ANDROID_COMPILE_SDK}" \
-            "build-tools;${ANDROID_BUILD_TOOLS}"
+            "build-tools;${ANDROID_BUILD_TOOLS}" \
+            "ndk;${ANDROID_NDK_VERSION}"
           test -d "${ANDROID_HOME}/platforms/android-${ANDROID_COMPILE_SDK}"
           test -x "${ANDROID_HOME}/build-tools/${ANDROID_BUILD_TOOLS}/apksigner"
           test -x "${ANDROID_HOME}/build-tools/${ANDROID_BUILD_TOOLS}/zipalign"
+          test -x "${ANDROID_HOME}/ndk/${ANDROID_NDK_VERSION}/ndk-build"
+          echo "NDK_HOME=${ANDROID_HOME}/ndk/${ANDROID_NDK_VERSION}" >> "$GITHUB_ENV"
 
       - name: Set up Gradle
         uses: gradle/actions/setup-gradle@v4
@@ -98,39 +102,55 @@ jobs:
           rm -f "$TMP_JAR"
           ls -lh app/libs/libv2ray.aar
 
-      - name: Download & verify hev-socks5-tunnel.aar (heiher/hev-socks5-tunnel)
+      - name: Resolve hev-socks5-tunnel official release tag
+        id: hev_tag
         env:
-          HEV_TAG: ${{ inputs.hev_tunnel_tag || 'latest' }}
+          HEV_TAG_INPUT: ${{ inputs.hev_tunnel_tag || 'latest' }}
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          mkdir -p app/libs
-          if [ "$HEV_TAG" = "latest" ]; then
-            API_URL="https://api.github.com/repos/heiher/hev-socks5-tunnel/releases/latest"
+          if [ "$HEV_TAG_INPUT" = "latest" ]; then
+            TAG=$(curl -fsSL \
+              -H "Authorization: Bearer ${GH_TOKEN}" \
+              -H "Accept: application/vnd.github+json" \
+              "https://api.github.com/repos/heiher/hev-socks5-tunnel/releases/latest" \
+              | jq -r '.tag_name')
           else
-            API_URL="https://api.github.com/repos/heiher/hev-socks5-tunnel/releases/tags/${HEV_TAG}"
+            TAG="$HEV_TAG_INPUT"
           fi
-
-          RELEASE_JSON=$(curl -fsSL \
-            -H "Authorization: Bearer ${GH_TOKEN}" \
-            -H "Accept: application/vnd.github+json" \
-            "$API_URL")
-
-          ASSET_URL=$(printf '%s' "$RELEASE_JSON" \
-            | jq -r '.assets[] | select(.name | endswith(".aar")) | .browser_download_url' \
-            | head -n 1)
-
-          if [ -z "$ASSET_URL" ] || [ "$ASSET_URL" = "null" ]; then
-            echo "::error::No .aar asset found in $API_URL. Available assets:"
-            printf '%s' "$RELEASE_JSON" | jq -r '.assets[].name'
-            exit 1
+          if [ -z "$TAG" ] || [ "$TAG" = "null" ]; then
+            TAG="2.21.0"
           fi
+          echo "Resolved hev-socks5-tunnel tag: $TAG"
+          echo "tag=$TAG" >> "$GITHUB_OUTPUT"
 
-          echo "Downloading $ASSET_URL ..."
-          curl -fSL --retry 4 --retry-delay 4 -o app/libs/hev-socks5-tunnel.aar "$ASSET_URL"
+      - name: Restore cached API-26 hev-socks5-tunnel.aar
+        id: cache_hev
+        uses: actions/cache/restore@v4
+        with:
+          path: app/libs/hev-socks5-tunnel.aar
+          key: hevtun-api26-${{ env.ANDROID_NDK_VERSION }}-${{ steps.hev_tag.outputs.tag }}-${{ hashFiles('scripts/build-hev-socks5-tunnel-aar.sh') }}
+
+      - name: Build & verify API-26 hev-socks5-tunnel.aar (heiher/hev-socks5-tunnel)
+        if: steps.cache_hev.outputs.cache-hit != 'true'
+        run: |
+          set -euo pipefail
+          chmod +x scripts/build-hev-socks5-tunnel-aar.sh
+          bash scripts/build-hev-socks5-tunnel-aar.sh "${{ steps.hev_tag.outputs.tag }}"
+
+      - name: Save API-26 hev-socks5-tunnel.aar cache
+        if: steps.cache_hev.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: app/libs/hev-socks5-tunnel.aar
+          key: hevtun-api26-${{ env.ANDROID_NDK_VERSION }}-${{ steps.hev_tag.outputs.tag }}-${{ hashFiles('scripts/build-hev-socks5-tunnel-aar.sh') }}
+
+      - name: Verify hev-socks5-tunnel.aar contract & minSdk=26
+        run: |
+          set -euo pipefail
           test -s app/libs/hev-socks5-tunnel.aar
           unzip -t app/libs/hev-socks5-tunnel.aar > /dev/null
-
+          unzip -p app/libs/hev-socks5-tunnel.aar AndroidManifest.xml | grep -q 'minSdkVersion="26"' || { echo "::error::hev-socks5-tunnel.aar does not target minSdkVersion=26"; exit 1; }
           unzip -l app/libs/hev-socks5-tunnel.aar | grep -q "classes.jar" || { echo "::error::hev-socks5-tunnel.aar missing classes.jar"; exit 1; }
           unzip -l app/libs/hev-socks5-tunnel.aar | grep -q "jni/arm64-v8a/libhev-socks5-tunnel.so" || { echo "::error::hev-socks5-tunnel.aar missing arm64-v8a libhev-socks5-tunnel.so"; exit 1; }
 
