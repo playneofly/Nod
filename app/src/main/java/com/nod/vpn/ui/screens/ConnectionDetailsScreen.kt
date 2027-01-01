@@ -75,6 +75,7 @@ fun ConnectionDetailsScreen(
                         TagChip(
                             label = when (vpnState.phase) {
                                 VpnPhase.CONNECTED -> "متصل (HTTP 204)"
+                                VpnPhase.UNSTABLE -> "اتصال ناپایدار"
                                 VpnPhase.CONNECTING -> "در حال راستی‌آزمایی"
                                 VpnPhase.TESTING -> "در حال جستجو"
                                 VpnPhase.SWITCHING -> "تعویض مسیر"
@@ -83,6 +84,7 @@ fun ConnectionDetailsScreen(
                             },
                             accent = when (vpnState.phase) {
                                 VpnPhase.CONNECTED -> scheme.primary
+                                VpnPhase.UNSTABLE -> scheme.tertiary
                                 VpnPhase.ERROR -> scheme.error
                                 VpnPhase.DISCONNECTED -> scheme.onSurfaceVariant
                                 else -> scheme.secondary
@@ -90,6 +92,13 @@ fun ConnectionDetailsScreen(
                         )
                     }
                     DetailRow("شبکه / اپراتور", operator.displayName)
+                    vpnState.networkSnapshot?.let { snap ->
+                        DetailRow("وضعیت محیط شبکه", snap.environment.labelFa)
+                        DetailRow("نوع ارتباط", snap.transport.labelFa)
+                        DetailRow("اینترنت داخلی ایران", if (snap.intranetReachable) "در دسترس (${snap.intranetLatencyMs ?: 0} ms)" else "غیرقابل‌دسترس")
+                        DetailRow("اینترنت بین‌الملل", if (snap.globalInternetReachable) "در دسترس (${snap.globalLatencyMs ?: 0} ms)" else "غیرقابل‌دسترس")
+                        DetailRow("سلامت DNS", if (snap.dnsPoisonDetected) "آلوده / فیلترشده" else if (snap.dnsHealthy) "سالم" else "ناموفق")
+                    }
                     DetailRow("موتور فعال", vpnState.activeEngineId ?: "—")
                     DetailRow("مسیر / سرور", vpnState.activeServerName ?: "—")
                     DetailRow("برچسب مسیر", vpnState.activePathTag ?: "—")
@@ -97,6 +106,9 @@ fun ConnectionDetailsScreen(
                     DetailRow("تاخیر (پینگ)", vpnState.activeDelayMs?.let { "$it ms" } ?: "—")
                     DetailRow("نسخه هسته Xray", vpnState.coreVersion ?: "—")
                     DetailRow("تعداد تعویض خودکار", vpnState.failoverCount.toString())
+                    if (vpnState.diagnosticCause != com.nod.vpn.core.diagnostics.DiagnosticCause.NONE) {
+                        DetailRow("علت تشخیص‌داده‌شده", vpnState.diagnosticCause.labelFa)
+                    }
                 }
             }
         }

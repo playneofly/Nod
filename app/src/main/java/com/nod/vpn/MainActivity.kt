@@ -172,6 +172,7 @@ private fun NodAppRoot(viewModel: NodViewModel) {
             val granted = ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED
             if (!granted) notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
         }
+        viewModel.refreshNetworkSnapshot()
         if (settings.autoConnectOnLaunch && viewModel.prepareVpnIntent() == null) {
             viewModel.startConnectAfterPermission(null)
         }

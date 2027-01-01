@@ -114,6 +114,7 @@ fun HomeScreen(
         vpnState.phase == VpnPhase.TESTING -> stringResource(R.string.status_searching_paths)
         vpnState.phase == VpnPhase.CONNECTING -> stringResource(R.string.status_verifying_tunnel)
         vpnState.phase == VpnPhase.CONNECTED -> stringResource(R.string.status_connected_calm)
+        vpnState.phase == VpnPhase.UNSTABLE -> stringResource(R.string.status_unstable)
         vpnState.phase == VpnPhase.SWITCHING -> stringResource(R.string.status_switching_path)
         vpnState.phase == VpnPhase.ERROR -> vpnState.errorMessage ?: stringResource(R.string.status_error)
         else -> stringResource(R.string.status_disconnected)
@@ -121,6 +122,7 @@ fun HomeScreen(
 
     val statusColor = when (vpnState.phase) {
         VpnPhase.CONNECTED -> scheme.primary
+        VpnPhase.UNSTABLE -> scheme.tertiary
         VpnPhase.TESTING, VpnPhase.SWITCHING -> scheme.secondary
         VpnPhase.CONNECTING -> scheme.tertiary
         VpnPhase.ERROR -> scheme.error
@@ -278,16 +280,53 @@ fun HomeScreen(
                 textAlign = TextAlign.Center
             )
 
-            if (!vpnState.activePathTag.isNullOrBlank() || !vpnState.activeEngineId.isNullOrBlank()) {
+            if (!vpnState.activePathTag.isNullOrBlank() || !vpnState.activeEngineId.isNullOrBlank() || vpnState.networkSnapshot != null) {
                 Spacer(modifier = Modifier.height(8.dp))
                 Row(
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
+                    vpnState.networkSnapshot?.let { snap ->
+                        val envColor = when (snap.environment) {
+                            com.nod.vpn.core.network.NetworkEnvironment.GLOBAL_INTERNET -> scheme.primary
+                            com.nod.vpn.core.network.NetworkEnvironment.IRAN_INTRANET_ONLY -> scheme.tertiary
+                            com.nod.vpn.core.network.NetworkEnvironment.OFFLINE,
+                            com.nod.vpn.core.network.NetworkEnvironment.DNS_FAILURE,
+                            com.nod.vpn.core.network.NetworkEnvironment.CAPTIVE_PORTAL_OR_RESTRICTED -> scheme.error
+                            else -> scheme.secondary
+                        }
+                        TagChip(label = snap.environment.labelFa, accent = envColor)
+                    }
                     vpnState.activeEngineId?.let { TagChip(label = it, accent = scheme.secondary) }
                     vpnState.activePathTag?.let { TagChip(label = it, accent = scheme.primary) }
                     if (vpnState.torBootstrapPercent in 1..99) {
                         TagChip(label = "Tor ${vpnState.torBootstrapPercent}%", accent = scheme.tertiary)
+                    }
+                }
+            }
+
+            if (vpnState.phase == VpnPhase.ERROR && vpnState.diagnosticCause != com.nod.vpn.core.diagnostics.DiagnosticCause.NONE) {
+                Spacer(modifier = Modifier.height(10.dp))
+                Card(
+                    modifier = Modifier.fillMaxWidth(),
+                    colors = CardDefaults.cardColors(containerColor = scheme.errorContainer.copy(alpha = 0.55f)),
+                    border = BorderStroke(1.dp, scheme.error.copy(alpha = 0.4f))
+                ) {
+                    Column(
+                        modifier = Modifier.padding(14.dp),
+                        verticalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        Text(
+                            text = "تشخیص: ${vpnState.diagnosticCause.labelFa}",
+                            style = MaterialTheme.typography.labelLarge,
+                            fontWeight = FontWeight.Bold,
+                            color = scheme.error
+                        )
+                        Text(
+                            text = vpnState.diagnosticCause.recommendationFa,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = scheme.onSurface
+                        )
                     }
                 }
             }

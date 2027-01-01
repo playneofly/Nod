@@ -6,7 +6,8 @@ import java.io.File
 
 object Tun2SocksBridge {
 
-    const val TUN_MTU = 8500
+    // 1500 avoids fragmentation/TLS stalls on cellular links compared to oversized 8500 MTU
+    const val TUN_MTU = 1500
     const val TUN_IPV4 = "198.18.0.1"
     const val TUN_IPV6 = "fc00::1"
 
@@ -16,6 +17,7 @@ object Tun2SocksBridge {
         socksHost: String,
         socksPort: Int
     ) {
+        require(tunFd >= 0) { "Invalid TUN file descriptor: $tunFd" }
         val configFile = writeConfigFile(context, socksHost, socksPort)
         TProxyService.TProxyStartService(configFile.absolutePath, tunFd)
     }
@@ -50,6 +52,8 @@ object Tun2SocksBridge {
             appendLine()
             appendLine("misc:")
             appendLine("  task-stack-size: 81920")
+            appendLine("  connect-timeout: 5000")
+            appendLine("  read-write-timeout: 60000")
             appendLine("  log-level: none")
         }
         return File(context.filesDir, "hev-socks5-tunnel.yaml").apply {

@@ -242,7 +242,12 @@ class NodRepository(
         ) {
             is SubscriptionFetcher.FetchResult.Success -> {
                 if (!result.notModified && result.configs.isNotEmpty()) {
-                    serverDao.deleteBySubscriptionId(subscriptionId)
+                    val existing = serverDao.getAll().filter { it.subscriptionId == subscriptionId }
+                    val incomingKeys = result.configs.map { it.rawUri }.toSet()
+                    // Preserve pinned/favorite or previously validated servers even if temporarily absent from feed
+                    existing
+                        .filter { it.rawUri !in incomingKeys && !it.isPinned && !it.isFavorite && it.successCount == 0 }
+                        .forEach { stale -> serverDao.deleteById(stale.id) }
                     serverDao.insertAllIgnore(result.configs)
                 }
                 val count = serverDao.countBySubscriptionId(subscriptionId)
@@ -318,7 +323,7 @@ class NodRepository(
 
     suspend fun importPeerBundle(rawJson: String): BundleImportResult {
         val bundle = sourceManager.parseAndValidateBundle(rawJson)
-            ?: return BundleImportResult.Error("ساختار بسته نامعتبر است یا با قالب نُد مطابقت ندارد")
+            ?: return BundleImportResult.Error("ساختار بسته نامعتبر است یا با قالب Nod مطابقت ندارد")
         var configsAdded = 0
         if (bundle.configs.isNotEmpty()) {
             val parsed = ConfigParser.parseBatch(bundle.configs.joinToString("\n"), sourceId = "peer_bundle")

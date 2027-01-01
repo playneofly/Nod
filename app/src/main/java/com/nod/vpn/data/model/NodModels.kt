@@ -156,6 +156,7 @@ enum class VpnPhase {
     TESTING,
     CONNECTING,
     CONNECTED,
+    UNSTABLE,
     SWITCHING,
     ERROR
 }
@@ -184,6 +185,9 @@ data class VpnRuntimeState(
     val failoverCount: Int = 0,
     val torBootstrapPercent: Int = 0,
     val errorMessage: String? = null,
+    val diagnosticCause: com.nod.vpn.core.diagnostics.DiagnosticCause = com.nod.vpn.core.diagnostics.DiagnosticCause.NONE,
+    val diagnosticDetail: String? = null,
+    val networkSnapshot: com.nod.vpn.core.network.NetworkSnapshot? = null,
     val coreVersion: String? = null,
     val operatorDisplayName: String = "",
     val pathsTimeline: List<com.nod.vpn.core.engine.PathTimelineEntry> = emptyList(),

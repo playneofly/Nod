@@ -9,16 +9,19 @@
     <string name="nav_settings">تنظیمات</string>
 
     <string name="status_disconnected">آماده اتصال</string>
-    <string name="status_testing">دارم راه‌ها رو امتحان می‌کنم…</string>
-    <string name="status_searching_paths">دارم راه‌ها رو امتحان می‌کنم…</string>
+    <string name="status_checking_network">در حال بررسی شبکه…</string>
+    <string name="status_fetching_sources">در حال دریافت منابع…</string>
+    <string name="status_testing">در حال آزمایش مسیرها…</string>
+    <string name="status_searching_paths">در حال آزمایش مسیرها…</string>
     <string name="status_testing_progress">در حال تست (%1$d از %2$d)</string>
     <string name="status_connecting">در حال اتصال به %1$s…</string>
-    <string name="status_verifying_tunnel">در حال راستی‌آزمایی HTTP 204 از داخل تونل…</string>
+    <string name="status_verifying_tunnel">در حال تأیید اتصال واقعی از داخل تونل…</string>
     <string name="status_connected">متصل</string>
-    <string name="status_connected_calm">اتصال برقرار و پایدار است</string>
+    <string name="status_connected_calm">متصل</string>
+    <string name="status_unstable">اتصال ناپایدار — در حال پایش…</string>
     <string name="status_switching">سرور قطع شد — در حال تعویض خودکار…</string>
-    <string name="status_switching_path">مسیر قطع شد — دارم راه بعدی را وصل می‌کنم…</string>
-    <string name="status_network_changed">شبکه عوض شد — در حال اتصال مجدد…</string>
+    <string name="status_switching_path">مسیر قطع شد — در حال بررسی مسیر جایگزین…</string>
+    <string name="status_network_changed">شبکه عوض شد — در حال ارزیابی مجدد…</string>
     <string name="status_error">خطا در اتصال</string>
     <string name="action_connect">اتصال</string>
     <string name="action_disconnect">قطع اتصال</string>
@@ -117,7 +120,7 @@
     <string name="msg_imported_count">%1$d سرور با موفقیت اضافه شد</string>
     <string name="msg_no_valid_configs">هیچ کانفیگ امن و معتبری یافت نشد</string>
     <string name="msg_clipboard_empty">کلیپ‌بورد خالی است</string>
-    <string name="msg_no_working_server">هیچ مسیر کاری تاییدشده (HTTP 204) پیدا نشد</string>
+    <string name="msg_no_working_server">هیچ مسیر قابل‌استفاده‌ای پیدا نشد</string>
     <string name="msg_vpn_permission_denied">مجوز سرویس VPN داده نشد</string>
     <string name="msg_invalid_url">لطفاً یک آدرس معتبر https یا http وارد کنید</string>
     <string name="msg_sub_fetch_failed">خطا در دریافت منبع: %1$s</string>

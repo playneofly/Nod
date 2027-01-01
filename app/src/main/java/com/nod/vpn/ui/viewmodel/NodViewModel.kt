@@ -169,6 +169,7 @@ class NodViewModel(application: Application) : AndroidViewModel(application) {
     fun onConnectOrToggle(serverId: Long? = null) {
         val currentPhase = vpnState.value.phase
         if (currentPhase == VpnPhase.CONNECTED ||
+            currentPhase == VpnPhase.UNSTABLE ||
             currentPhase == VpnPhase.TESTING ||
             currentPhase == VpnPhase.CONNECTING ||
             currentPhase == VpnPhase.SWITCHING
@@ -384,10 +385,19 @@ class NodViewModel(application: Application) : AndroidViewModel(application) {
         _isScanningEdges.value = false
     }
 
+    fun refreshNetworkSnapshot() {
+        viewModelScope.launch {
+            val snap = com.nod.vpn.core.network.NetworkIntelligenceEngine.assess(app, timeoutMs = 3000)
+            VpnStateHolder.update { it.copy(networkSnapshot = snap) }
+        }
+    }
+
     fun runDiagnosticProbes() {
         if (_isProbingDiagnostics.value) return
         viewModelScope.launch {
             _isProbingDiagnostics.value = true
+            val snap = com.nod.vpn.core.network.NetworkIntelligenceEngine.assess(app, timeoutMs = 3500)
+            VpnStateHolder.update { it.copy(networkSnapshot = snap) }
             _diagnosticProbes.value = DiagnosticProbe.runAll()
             _isProbingDiagnostics.value = false
         }

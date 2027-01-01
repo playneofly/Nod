@@ -95,6 +95,7 @@ fun ConnectOrb(
     val accent by animateColorAsState(
         targetValue = when (phase) {
             VpnPhase.CONNECTED -> scheme.primary
+            VpnPhase.UNSTABLE -> scheme.tertiary
             VpnPhase.TESTING, VpnPhase.SWITCHING -> scheme.secondary
             VpnPhase.CONNECTING -> scheme.tertiary
             VpnPhase.ERROR -> scheme.error
@@ -107,6 +108,7 @@ fun ConnectOrb(
     val coreBg by animateColorAsState(
         targetValue = when (phase) {
             VpnPhase.CONNECTED -> scheme.primaryContainer
+            VpnPhase.UNSTABLE -> scheme.tertiaryContainer
             VpnPhase.TESTING, VpnPhase.SWITCHING -> scheme.secondaryContainer
             VpnPhase.CONNECTING -> scheme.tertiaryContainer
             VpnPhase.ERROR -> scheme.errorContainer
@@ -188,7 +190,7 @@ fun ConnectOrb(
 
     val labelText = when (phase) {
         VpnPhase.DISCONNECTED -> stringResource(R.string.action_connect)
-        VpnPhase.CONNECTED -> stringResource(R.string.action_disconnect)
+        VpnPhase.CONNECTED, VpnPhase.UNSTABLE -> stringResource(R.string.action_disconnect)
         VpnPhase.TESTING, VpnPhase.CONNECTING, VpnPhase.SWITCHING -> stringResource(R.string.action_cancel)
         VpnPhase.ERROR -> stringResource(R.string.action_connect)
     }
@@ -312,6 +314,7 @@ fun ConnectOrb(
                 Icon(
                     imageVector = when (phase) {
                         VpnPhase.CONNECTED -> Icons.Rounded.Check
+                        VpnPhase.UNSTABLE -> Icons.Rounded.ErrorOutline
                         VpnPhase.TESTING, VpnPhase.CONNECTING, VpnPhase.SWITCHING -> Icons.Rounded.Sync
                         VpnPhase.ERROR -> Icons.Rounded.ErrorOutline
                         VpnPhase.DISCONNECTED -> Icons.Rounded.PowerSettingsNew

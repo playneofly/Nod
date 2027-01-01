@@ -22,16 +22,23 @@ import androidx.core.app.NotificationCompat
 import com.nod.vpn.MainActivity
 import com.nod.vpn.NodApplication
 import com.nod.vpn.R
+import com.nod.vpn.core.diagnostics.DiagnosticCause
+import com.nod.vpn.core.diagnostics.DiagnosticEngine
+import com.nod.vpn.core.diagnostics.DiagnosticFinding
 import com.nod.vpn.core.engine.AutoConnector
 import com.nod.vpn.core.engine.CandidateStatus
 import com.nod.vpn.core.engine.CandidateTuple
 import com.nod.vpn.core.engine.ConnectionEngine
 import com.nod.vpn.core.engine.ConnectivityVerifier
 import com.nod.vpn.core.engine.DnsTunnelEngine
+import com.nod.vpn.core.engine.ProbeFailureReason
 import com.nod.vpn.core.engine.PsiphonEngine
 import com.nod.vpn.core.engine.TorEngine
 import com.nod.vpn.core.engine.WarpEngine
 import com.nod.vpn.core.engine.XrayEngine
+import com.nod.vpn.core.network.NetworkEnvironment
+import com.nod.vpn.core.network.NetworkIntelligenceEngine
+import com.nod.vpn.core.network.NetworkSnapshot
 import com.nod.vpn.data.model.ConnectionHistoryEntity
 import com.nod.vpn.data.model.OperatorInfo
 import com.nod.vpn.data.model.Protocol
@@ -62,6 +69,10 @@ class NodVpnService : VpnService() {
     private var failoverCount: Int = 0
     private var manualDisconnect = false
     private var lastOperatorKey: String = ""
+    @Volatile
+    private var lastDiagnosticFinding: DiagnosticFinding? = null
+    @Volatile
+    private var lastNetworkSnapshot: NetworkSnapshot? = null
 
     private val container by lazy { (application as NodApplication).container }
     private val repository by lazy { container.repository }
@@ -111,24 +122,51 @@ class NodVpnService : VpnService() {
     private var networkCallbackRegistered = false
     private val networkCallback = object : ConnectivityManager.NetworkCallback() {
         override fun onAvailable(network: Network) {
+            handleNetworkTransition()
+        }
+
+        override fun onCapabilitiesChanged(network: Network, networkCapabilities: NetworkCapabilities) {
+            handleNetworkTransition()
+        }
+
+        override fun onLost(network: Network) {
             if (manualDisconnect) return
-            val settings = settingsStore.settings.value
-            if (!settings.autoReconnectOnNetworkSwitch) return
-            val currentOp = OperatorDetector.detectCurrent(this@NodVpnService)
-            if (lastOperatorKey.isNotEmpty() && currentOp.key != lastOperatorKey && activeTuple != null) {
-                lastOperatorKey = currentOp.key
-                connectJob?.cancel()
-                healthJob?.cancel()
-                connectJob = serviceScope.launch {
-                    VpnStateHolder.update {
-                        it.copy(
-                            phase = VpnPhase.SWITCHING,
-                            statusText = getString(R.string.status_network_changed),
-                            operatorDisplayName = currentOp.displayName
-                        )
-                    }
-                    connectFlow(requestedServerId = null, excludedKeys = emptySet(), isSwitchAttempt = true)
+            serviceScope.launch {
+                val snap = NetworkIntelligenceEngine.assess(this@NodVpnService, timeoutMs = 2500)
+                lastNetworkSnapshot = snap
+                VpnStateHolder.update { current ->
+                    current.copy(
+                        networkSnapshot = snap,
+                        phase = if (activeTuple != null && !snap.hasActiveInterface) VpnPhase.UNSTABLE else current.phase,
+                        statusText = if (activeTuple != null && !snap.hasActiveInterface) {
+                            snap.environment.labelFa
+                        } else {
+                            current.statusText
+                        }
+                    )
                 }
+            }
+        }
+    }
+
+    private fun handleNetworkTransition() {
+        if (manualDisconnect) return
+        val settings = settingsStore.settings.value
+        if (!settings.autoReconnectOnNetworkSwitch) return
+        val currentOp = OperatorDetector.detectCurrent(this@NodVpnService)
+        if (lastOperatorKey.isNotEmpty() && currentOp.key != lastOperatorKey && activeTuple != null) {
+            lastOperatorKey = currentOp.key
+            connectJob?.cancel()
+            healthJob?.cancel()
+            connectJob = serviceScope.launch {
+                VpnStateHolder.update {
+                    it.copy(
+                        phase = VpnPhase.SWITCHING,
+                        statusText = getString(R.string.status_network_changed),
+                        operatorDisplayName = currentOp.displayName
+                    )
+                }
+                connectFlow(requestedServerId = null, excludedKeys = emptySet(), isSwitchAttempt = true)
             }
         }
     }
@@ -181,18 +219,55 @@ class NodVpnService : VpnService() {
     ) {
         val operator = OperatorDetector.detectCurrent(this)
         lastOperatorKey = operator.key
+        // Step 1: Real Network Intelligence assessment (Wi-Fi/Mobile, DNS, Intranet vs Global)
+        VpnStateHolder.update {
+            it.copy(
+                phase = if (isSwitchAttempt) VpnPhase.SWITCHING else VpnPhase.TESTING,
+                statusText = getString(R.string.status_checking_network),
+                operatorDisplayName = operator.displayName,
+                errorMessage = null,
+                diagnosticCause = DiagnosticCause.NONE,
+                diagnosticDetail = null
+            )
+        }
+        val netSnap = NetworkIntelligenceEngine.assess(this, timeoutMs = 3000)
+        lastNetworkSnapshot = netSnap
+        VpnStateHolder.update { it.copy(networkSnapshot = netSnap) }
+
+        if (netSnap.environment == NetworkEnvironment.OFFLINE) {
+            failAndStopWithDiagnosis(
+                DiagnosticEngine.diagnoseFailure(
+                    network = netSnap,
+                    probeFailures = emptyList(),
+                    hasUsableServers = false,
+                    hasCoreAvailable = container.coreCapabilities.xrayAvailable && container.coreCapabilities.tun2SocksAvailable
+                )
+            )
+            return
+        }
+
         val settings = settingsStore.settings.value
-        val servers = repository.getAllServers()
+        var servers = repository.getAllServers()
+        val warpAccount = settingsStore.loadWarpAccount()
+
+        // Step 2: Automatically discover & sync sources if catalog is empty and network is reachable
+        if (servers.isEmpty() && warpAccount == null && (netSnap.globalInternetReachable || netSnap.intranetReachable)) {
+            VpnStateHolder.update { it.copy(statusText = getString(R.string.status_fetching_sources)) }
+            runCatching { container.discoveryEngine.runFullDiscovery(useLocalTunnelProxy = false, validateTopLimit = 8) }
+            servers = repository.getAllServers()
+        }
+
         val memory = repository.getTopWorkingTuples(operator.key)
         val edges = repository.getBestEdgesForOperator(operator.key)
-        val warpAccount = settingsStore.loadWarpAccount()
         val capsMap = engines.mapValues { it.value.capabilities }
+        val coreReady = container.coreCapabilities.xrayAvailable && container.coreCapabilities.tun2SocksAvailable
 
         VpnStateHolder.update {
             it.copy(
                 phase = if (isSwitchAttempt) VpnPhase.SWITCHING else VpnPhase.TESTING,
                 statusText = if (isSwitchAttempt) getString(R.string.status_switching_path) else getString(R.string.status_searching_paths),
                 operatorDisplayName = operator.displayName,
+                networkSnapshot = netSnap,
                 errorMessage = null
             )
         }
@@ -210,12 +285,13 @@ class NodVpnService : VpnService() {
         )
 
         if (matrix.orderedInitial.isEmpty()) {
-            val msg = if (servers.isEmpty() && warpAccount == null) {
-                getString(R.string.home_empty_title)
-            } else {
-                getString(R.string.msg_no_working_server)
-            }
-            failAndStop(msg)
+            val finding = DiagnosticEngine.diagnoseFailure(
+                network = netSnap,
+                probeFailures = emptyList(),
+                hasUsableServers = servers.any { it.isUsable } || warpAccount != null,
+                hasCoreAvailable = coreReady
+            )
+            failAndStopWithDiagnosis(finding)
             return
         }
 
@@ -235,7 +311,14 @@ class NodVpnService : VpnService() {
 
         val winner = outcome.winner
         if (winner == null) {
-            failAndStop(getString(R.string.msg_no_working_server))
+            val probeReasons = outcome.timeline.map { it.failureReason }.filter { it != ProbeFailureReason.NONE }
+            val finding = DiagnosticEngine.diagnoseFailure(
+                network = netSnap,
+                probeFailures = probeReasons,
+                hasUsableServers = servers.any { it.isUsable } || warpAccount != null,
+                hasCoreAvailable = coreReady
+            )
+            failAndStopWithDiagnosis(finding)
             return
         }
 
@@ -251,7 +334,13 @@ class NodVpnService : VpnService() {
             if (nextExcluded.size < matrix.orderedInitial.size && !manualDisconnect) {
                 connectFlow(requestedServerId = null, excludedKeys = nextExcluded, isSwitchAttempt = true)
             } else {
-                failAndStop(getString(R.string.msg_no_working_server))
+                val finding = lastDiagnosticFinding ?: DiagnosticEngine.diagnoseFailure(
+                    network = netSnap,
+                    probeFailures = outcome.timeline.map { it.failureReason }.filter { it != ProbeFailureReason.NONE },
+                    hasUsableServers = servers.any { it.isUsable } || warpAccount != null,
+                    hasCoreAvailable = coreReady
+                )
+                failAndStopWithDiagnosis(finding)
             }
         }
     }
@@ -297,11 +386,36 @@ class NodVpnService : VpnService() {
                 if (pkg.isNotBlank()) runCatching { builder.addDisallowedApplication(pkg) }
             }
 
-            val pfd = builder.establish() ?: error("VPN interface returned null")
+            val pfd = builder.establish() ?: run {
+                lastDiagnosticFinding = DiagnosticFinding(DiagnosticCause.TUN_ERROR, "VpnService.Builder.establish() returned null")
+                error("VPN interface returned null")
+            }
             vpnInterface = pfd
 
             val engineStarted = engine.start(tuple, settings)
-            if (!engineStarted) error("Engine failed to start")
+            if (!engineStarted) {
+                lastDiagnosticFinding = DiagnosticFinding(DiagnosticCause.ROUTE_ERROR, "Engine failed to start")
+                error("Engine failed to start")
+            }
+
+            // Wait for local proxy port readiness before starting tun2socks & HTTP 204 verification
+            val socksReady = ConnectivityVerifier.waitForLocalPort(
+                port = engine.capabilities.localSocksPort,
+                maxWaitMs = 2400L
+            )
+            val httpPort = engine.capabilities.localHttpPort
+            val httpReady = httpPort == null || ConnectivityVerifier.waitForLocalPort(
+                port = httpPort,
+                maxWaitMs = 1500L
+            )
+            if (!socksReady || !httpReady) {
+                lastDiagnosticFinding = DiagnosticFinding(
+                    DiagnosticCause.CORE_PORT_CONFLICT,
+                    "Local port not ready (socks=$socksReady, http=$httpReady)"
+                )
+                stopTunnelEnginesSuspend()
+                return false
+            }
 
             Tun2SocksBridge.start(
                 context = this,
@@ -310,21 +424,30 @@ class NodVpnService : VpnService() {
                 socksPort = engine.capabilities.localSocksPort
             )
 
-            // HARD RULE: Only enter CONNECTED after a real HTTP 204 check through the active tunnel!
+            // HARD RULE: Only enter CONNECTED after real HTTP 204 / valid empty 200 verification through the active tunnel!
             val verifyTimeoutMs = settings.connectionTimeoutSeconds.coerceIn(3, 15) * 1000
-            val httpPort = engine.capabilities.localHttpPort
             val verifyResult = if (httpPort != null) {
                 ConnectivityVerifier.verifyThroughLocalProxy(
                     proxyType = java.net.Proxy.Type.HTTP,
                     port = httpPort,
-                    timeoutMs = verifyTimeoutMs
+                    timeoutMs = verifyTimeoutMs,
+                    startupRetries = 1
                 )
             } else {
                 val coreDelay = engine.checkActiveHealth(verifyTimeoutMs.toLong())
-                com.nod.vpn.core.engine.Http204CheckResult(passed = coreDelay > 0L, delayMs = coreDelay)
+                com.nod.vpn.core.engine.Http204CheckResult(
+                    passed = coreDelay > 0L,
+                    delayMs = coreDelay,
+                    diagnosticCause = if (coreDelay > 0L) DiagnosticCause.NONE else DiagnosticCause.DESTINATION_UNREACHABLE
+                )
             }
 
             if (!verifyResult.passed) {
+                lastDiagnosticFinding = DiagnosticFinding(
+                    cause = verifyResult.diagnosticCause.takeIf { it != DiagnosticCause.NONE }
+                        ?: DiagnosticEngine.fromProbeFailure(verifyResult.failureReason),
+                    detail = verifyResult.detail
+                )
                 stopTunnelEnginesSuspend()
                 tuple.serverId?.let { repository.recordServerFailure(it) }
                 repository.recordTupleFailure(operator.key, tuple.canonicalKey, tuple.engineId.name, tuple.displayName)
@@ -337,13 +460,14 @@ class NodVpnService : VpnService() {
                             operatorDisplayName = operator.displayName,
                             delayMs = null,
                             success = false,
-                            failureReason = "HTTP 204 Verification Failed"
+                            failureReason = "${lastDiagnosticFinding?.cause?.labelFa ?: "خطا"} (${verifyResult.detail})"
                         )
                     )
                 }
                 return false
             }
 
+            lastDiagnosticFinding = null
             val finalDelay = verifyResult.delayMs.takeIf { it > 0L } ?: measuredDelayMs
             activeEngine = engine
             activeTuple = tuple
@@ -404,8 +528,11 @@ class NodVpnService : VpnService() {
                 startBackgroundTier2Search(tuple, operator)
             }
             true
-        } catch (_: Exception) {
-            stopTunnelEngines()
+        } catch (e: Exception) {
+            if (lastDiagnosticFinding == null) {
+                lastDiagnosticFinding = DiagnosticFinding(DiagnosticCause.ROUTE_ERROR, e.javaClass.simpleName)
+            }
+            stopTunnelEnginesSuspend()
             tuple.serverId?.let { repository.recordServerFailure(it) }
             false
         }
@@ -450,7 +577,15 @@ class NodVpnService : VpnService() {
                 if (delayMs > 0L) {
                     consecutiveFailures = 0
                     monitoredTuple.serverId?.let { repository.updateServerDelay(it, delayMs) }
-                    VpnStateHolder.update { it.copy(activeDelayMs = delayMs) }
+                    VpnStateHolder.update {
+                        it.copy(
+                            phase = VpnPhase.CONNECTED,
+                            statusText = getString(R.string.status_connected_calm),
+                            activeDelayMs = delayMs,
+                            diagnosticCause = DiagnosticCause.NONE,
+                            diagnosticDetail = null
+                        )
+                    }
                     updateNotification(
                         title = getString(R.string.notif_title_connected),
                         text = "${monitoredTuple.displayName} • $delayMs ms"
@@ -458,7 +593,14 @@ class NodVpnService : VpnService() {
                 } else {
                     consecutiveFailures++
                     monitoredTuple.serverId?.let { repository.recordServerFailure(it) }
-                    if (consecutiveFailures >= MAX_CONSECUTIVE_FAILURES) {
+                    if (consecutiveFailures == 1) {
+                        VpnStateHolder.update {
+                            it.copy(
+                                phase = VpnPhase.UNSTABLE,
+                                statusText = getString(R.string.status_unstable)
+                            )
+                        }
+                    } else if (consecutiveFailures >= MAX_CONSECUTIVE_FAILURES) {
                         failoverCount++
                         VpnStateHolder.update {
                             it.copy(
@@ -534,9 +676,14 @@ class NodVpnService : VpnService() {
         val prev = activeEngine
         activeEngine = null
         activeTuple = null
+        val socksPort = prev?.capabilities?.localSocksPort ?: XrayConfigBuilder.LOCAL_SOCKS_PORT
+        val httpPort = prev?.capabilities?.localHttpPort ?: XrayConfigBuilder.LOCAL_HTTP_PORT
         runCatching { prev?.stop() }
         runCatching { vpnInterface?.close() }
         vpnInterface = null
+        // Wait briefly so the next candidate doesn't hit a local port collision
+        ConnectivityVerifier.waitForPortReleased(port = socksPort, maxWaitMs = 500L)
+        ConnectivityVerifier.waitForPortReleased(port = httpPort, maxWaitMs = 300L)
     }
 
     private fun stopTunnelEngines() {
@@ -549,6 +696,24 @@ class NodVpnService : VpnService() {
         }
         runCatching { vpnInterface?.close() }
         vpnInterface = null
+    }
+
+    private fun failAndStopWithDiagnosis(finding: DiagnosticFinding) {
+        stopTunnelEngines()
+        lastDiagnosticFinding = finding
+        val statusMsg = finding.cause.labelFa.ifBlank { getString(R.string.msg_no_working_server) }
+        VpnStateHolder.update {
+            it.copy(
+                phase = VpnPhase.ERROR,
+                statusText = statusMsg,
+                errorMessage = "${finding.cause.labelFa} — ${finding.cause.recommendationFa}",
+                diagnosticCause = finding.cause,
+                diagnosticDetail = finding.detail,
+                networkSnapshot = lastNetworkSnapshot
+            )
+        }
+        stopForeground(STOP_FOREGROUND_REMOVE)
+        stopSelf()
     }
 
     private fun failAndStop(message: String) {

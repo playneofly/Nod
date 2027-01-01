@@ -87,6 +87,44 @@ fun DiagnosticsScreen(
         }
 
         item {
+            val snap = vpnState.networkSnapshot
+            Card(
+                colors = CardDefaults.cardColors(containerColor = scheme.surface),
+                border = BorderStroke(1.dp, scheme.outlineVariant),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text("هوش شبکه (داخلی / بین‌الملل)", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+                    if (snap == null) {
+                        Text(
+                            text = "برای ارزیابی واقعی اینترنت داخلی، بین‌الملل و سلامت DNS، «شروع آزمایش» را بزنید.",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = scheme.onSurfaceVariant
+                        )
+                    } else {
+                        DiagRow("محیط تشخیص‌داده‌شده", snap.environment.labelFa, snap.globalInternetReachable || snap.intranetReachable)
+                        DiagRow("نوع شبکه", snap.transport.labelFa, snap.hasActiveInterface)
+                        DiagRow("اینترنت داخلی ایران", if (snap.intranetReachable) "در دسترس (${snap.intranetLatencyMs ?: 0} ms)" else "غیرقابل‌دسترس", snap.intranetReachable)
+                        DiagRow("اینترنت بین‌الملل", if (snap.globalInternetReachable) "در دسترس (${snap.globalLatencyMs ?: 0} ms)" else "غیرقابل‌دسترس", snap.globalInternetReachable)
+                        DiagRow("سلامت DNS", when {
+                            snap.dnsPoisonDetected -> "DNS آلوده/فیلترشده"
+                            snap.dnsHealthy -> "سالم"
+                            else -> "ناموفق"
+                        }, snap.dnsHealthy && !snap.dnsPoisonDetected)
+                    }
+                    if (vpnState.diagnosticCause != com.nod.vpn.core.diagnostics.DiagnosticCause.NONE) {
+                        DiagRow("آخرین علت خطا", vpnState.diagnosticCause.labelFa, false)
+                        Text(
+                            text = vpnState.diagnosticCause.recommendationFa,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = scheme.onSurfaceVariant
+                        )
+                    }
+                }
+            }
+        }
+
+        item {
             Card(
                 colors = CardDefaults.cardColors(containerColor = scheme.surface),
                 border = BorderStroke(1.dp, scheme.outlineVariant),
