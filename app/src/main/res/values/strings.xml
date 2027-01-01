@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="app_name">نُد</string>
+    <string name="app_name">Nod</string>
     <string name="app_subtitle">اتصال آزاد، خصوصی و هوشمند</string>
 
     <string name="nav_home">خانه</string>
@@ -100,7 +100,7 @@
 
     <string name="settings_title">تنظیمات</string>
     <string name="privacy_title">حریم خصوصی و هسته</string>
-    <string name="privacy_body">هیچ ابزار آنالیتیکس، تبلیغات یا ارسال لاگ در نُد وجود ندارد. تمام کانفیگ‌ها و کلیدها با رمزنگاری AES-256-GCM فقط روی همین دستگاه ذخیره می‌شوند.</string>
+    <string name="privacy_body">هیچ ابزار آنالیتیکس، تبلیغات یا ارسال لاگ در Nod وجود ندارد. تمام کانفیگ‌ها و کلیدها با رمزنگاری AES-256-GCM فقط روی همین دستگاه ذخیره می‌شوند.</string>
     <string name="engine_label">موتورهای فعال: Xray-core + hev-socks5-tunnel</string>
     <string name="core_version_label">نسخه هسته: %1$s</string>
 
@@ -127,10 +127,10 @@
     <string name="msg_bundle_copied">بسته دوستانه در کلیپ‌بورد کپی شد</string>
     <string name="msg_data_cleared">تمام داده‌های محلی پاک شد</string>
 
-    <string name="notif_channel_name">وضعیت اتصال نُد</string>
+    <string name="notif_channel_name">وضعیت اتصال Nod</string>
     <string name="notif_channel_desc">نمایش وضعیت فعال بودن تونل VPN</string>
-    <string name="notif_title_connected">نُد متصل است</string>
-    <string name="notif_title_connecting">نُد در حال اتصال…</string>
-    <string name="notif_title_switching">نُد در حال تعویض مسیر…</string>
+    <string name="notif_title_connected">Nod متصل است</string>
+    <string name="notif_title_connecting">Nod در حال اتصال…</string>
+    <string name="notif_title_switching">Nod در حال تعویض مسیر…</string>
     <string name="notif_action_disconnect">قطع</string>
 </resources>

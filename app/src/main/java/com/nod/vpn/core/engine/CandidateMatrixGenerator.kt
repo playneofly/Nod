@@ -170,7 +170,7 @@ class CandidateMatrixGenerator {
                                 server = topSrv,
                                 tier = SearchTier.TIER_1_BEAM,
                                 tag = PathTag.FRAGMENT,
-                                fragmentProfileId = "balanced"
+                                fragmentProfileId = "tlshello-light"
                             )
                         )
                     }
@@ -191,7 +191,7 @@ class CandidateMatrixGenerator {
                 EngineId.WARP -> {
                     if (warpAccount != null) {
                         tryAdd(tier1, warpTuple(warpAccount, SearchTier.TIER_1_BEAM, fragmentProfileId = null))
-                        tryAdd(tier1, warpTuple(warpAccount, SearchTier.TIER_1_BEAM, fragmentProfileId = "stealth"))
+                        tryAdd(tier1, warpTuple(warpAccount, SearchTier.TIER_1_BEAM, fragmentProfileId = "tlshello-tight"))
                     }
                 }
                 EngineId.PSIPHON -> {

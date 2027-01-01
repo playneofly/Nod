@@ -7,69 +7,83 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.serialization.Serializable
-import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
 
 @Serializable
-enum class AppThemeMode {
-    DARK,
-    LIGHT,
-    SYSTEM
+enum class AppThemeMode(val labelFa: String) {
+    DARK("تاریک"),
+    LIGHT("روشن"),
+    SYSTEM("سیستم")
 }
 
 @Serializable
-enum class RoutingProfile {
-    IRAN_DIRECT,
-    STEALTH,
-    SURVIVAL
+enum class AppLanguage(val labelFa: String) {
+    FA("فارسی (RTL)"),
+    EN("English")
 }
 
 @Serializable
-enum class EngineId(val displayName: String, val shortTag: String) {
-    XRAY("Xray-core", "Direct"),
+enum class RoutingProfile(val labelFa: String) {
+    IRAN_DIRECT("ایران مستقیم"),
+    STEALTH("مخفی‌سازی"),
+    SURVIVAL("بقا")
+}
+
+@Serializable
+enum class EngineId(val labelFa: String, val shortTag: String) {
+    XRAY("هسته Xray", "Direct"),
     WARP("Cloudflare WARP", "WARP"),
-    PSIPHON("Psiphon", "Psiphon"),
-    TOR("Tor", "Tor-Snowflake"),
-    DNSTT("DNS Tunnel (Opt-In)", "DNS-Tunnel")
+    PSIPHON("سایفون (Psiphon)", "Psiphon"),
+    TOR("تور (Tor)", "Tor-Snowflake"),
+    DNS_TUNNEL("تونل DNS (Opt-In)", "DNS-Tunnel")
 }
 
 @Serializable
 data class NodSettings(
     val themeMode: AppThemeMode = AppThemeMode.DARK,
+    val language: AppLanguage = AppLanguage.FA,
     val routingProfile: RoutingProfile = RoutingProfile.IRAN_DIRECT,
-    val killSwitchEnabled: Boolean = false,
-    val dataSaverEnabled: Boolean = false,
-    val backgroundFasterSearch: Boolean = false,
+    val autoConnectOnLaunch: Boolean = false,
+    val autoServerSelection: Boolean = true,
+    val autoEngineSelection: Boolean = true,
+    val autoSourceRefresh: Boolean = true,
     val autoReconnectOnNetworkSwitch: Boolean = true,
+    val backgroundFasterSearch: Boolean = true,
+    val batteryAwareMode: Boolean = true,
+    val dataSaver: Boolean = false,
+    val killSwitchEnabled: Boolean = false,
+    val connectionTimeoutSeconds: Int = 6,
+    val primaryDns: String = "1.1.1.1",
+    val secondaryDns: String = "8.8.8.8",
     val maxParallelProbes: Int = 10,
-    val enabledEngines: List<EngineId> = listOf(EngineId.XRAY, EngineId.WARP, EngineId.PSIPHON, EngineId.TOR),
-    val engineOrder: List<EngineId> = listOf(EngineId.XRAY, EngineId.WARP, EngineId.PSIPHON, EngineId.TOR, EngineId.DNSTT),
+    val enabledEngines: Set<EngineId> = setOf(EngineId.XRAY, EngineId.WARP, EngineId.PSIPHON, EngineId.TOR),
+    val engineOrder: List<EngineId> = listOf(EngineId.XRAY, EngineId.WARP, EngineId.PSIPHON, EngineId.TOR, EngineId.DNS_TUNNEL),
     val excludedPackages: Set<String> = emptySet(),
-    val userMirrors: List<String> = emptyList(),
+    val customMirrors: List<String> = emptyList(),
     val cfWorkerEndpoint: String = "",
     val cfManualSni: String = "",
     val cfManualEdgeIp: String = "",
-    val psiphonManualIp: String = "",
+    val psiphonManualCdnIp: String = "",
     val psiphonManualSni: String = "",
     val torCustomBridges: String = "",
-    val dnsttOptInEnabled: Boolean = false,
-    val dnsttDomain: String = "",
-    val dnsttResolver: String = "",
+    val enableDnsTunnelOptIn: Boolean = false,
+    val dnsTunnelDomain: String = "",
+    val dnsTunnelResolver: String = "1.1.1.1",
     val sourcesSeeded: Boolean = false
 )
 
 @Serializable
 data class WarpAccount(
     val deviceId: String,
-    val privateKeyBase64: String,
-    val publicKeyBase64: String,
-    val peerPublicKeyBase64: String,
-    val clientIpv4: String,
-    val clientIpv6: String,
-    val endpointHost: String,
-    val endpointPort: Int,
-    val clientIdReserved: String = "",
-    val accessToken: String = ""
+    val token: String = "",
+    val privateKey: String,
+    val publicKey: String,
+    val peerPublicKey: String,
+    val addressV4: String,
+    val addressV6: String,
+    val endpoint: String,
+    val reserved: List<Int> = emptyList(),
+    val createdAtMs: Long = System.currentTimeMillis()
 )
 
 class NodSettingsStore(context: Context) {
@@ -83,24 +97,25 @@ class NodSettingsStore(context: Context) {
 
     private fun loadSettings(): NodSettings {
         val raw = prefs.getString(KEY_SETTINGS_JSON, null) ?: return NodSettings()
-        return runCatching { json.decodeFromString<NodSettings>(raw) }.getOrDefault(NodSettings())
+        return runCatching { json.decodeFromString(NodSettings.serializer(), raw) }
+            .getOrDefault(NodSettings())
     }
 
     fun update(transform: (NodSettings) -> NodSettings) {
         val updated = transform(_settings.value)
         _settings.value = updated
-        prefs.edit().putString(KEY_SETTINGS_JSON, json.encodeToString(updated)).apply()
+        prefs.edit().putString(KEY_SETTINGS_JSON, json.encodeToString(NodSettings.serializer(), updated)).apply()
     }
 
     fun saveWarpAccount(account: WarpAccount) {
-        val encoded = EncryptedLocalStore.encryptToBase64(json.encodeToString(account))
+        val encoded = EncryptedLocalStore.encryptToBase64(json.encodeToString(WarpAccount.serializer(), account))
         prefs.edit().putString(KEY_WARP_ACCOUNT_ENC, encoded).apply()
     }
 
     fun loadWarpAccount(): WarpAccount? {
         val enc = prefs.getString(KEY_WARP_ACCOUNT_ENC, null) ?: return null
         val decrypted = EncryptedLocalStore.decryptFromBase64(enc) ?: return null
-        return runCatching { json.decodeFromString<WarpAccount>(decrypted) }.getOrNull()
+        return runCatching { json.decodeFromString(WarpAccount.serializer(), decrypted) }.getOrNull()
     }
 
     fun clearWarpAccount() {

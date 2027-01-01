@@ -1,6 +1,6 @@
 {
-  "name": "نُد",
-  "description": "کلاینت شخصی دور زدن فیلترینگ با هسته Xray-core و تونل tun2socks و رابط فارسی راست‌به‌چپ",
+  "name": "Nod",
+  "description": "پلتفرم اتصال هوشمند و خودکار اندروید با هسته Xray-core و tun2socks و رابط فارسی راست‌به‌چپ",
   "requestFramePermissions": [],
   "majorCapabilities": []
 }

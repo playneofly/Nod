@@ -1,6 +1,7 @@
 package com.nod.vpn.data.repository
 
 import com.nod.vpn.data.db.NodDatabase
+import com.nod.vpn.data.model.ConnectionHistoryEntity
 import com.nod.vpn.data.model.EdgeScanResultEntity
 import com.nod.vpn.data.model.NetworkPathMemoryEntity
 import com.nod.vpn.data.model.OperatorInfo
@@ -22,12 +23,14 @@ class NodRepository(
     private val operatorDao = database.operatorPreferenceDao()
     private val pathMemoryDao = database.networkPathMemoryDao()
     private val edgeScanDao = database.edgeScanDao()
+    private val historyDao = database.connectionHistoryDao()
 
     val servers: Flow<List<ServerConfigEntity>> = serverDao.observeAll()
     val subscriptions: Flow<List<SubscriptionEntity>> = subscriptionDao.observeAll()
     val operatorPreferences: Flow<List<OperatorPreferenceEntity>> = operatorDao.observeAll()
     val pathMemory: Flow<List<NetworkPathMemoryEntity>> = pathMemoryDao.observeAll()
     val edgeResults: Flow<List<EdgeScanResultEntity>> = edgeScanDao.observeAll()
+    val connectionHistory: Flow<List<ConnectionHistoryEntity>> = historyDao.observeRecent()
 
     suspend fun seedBundledSourcesIfNeeded() {
         val existing = subscriptionDao.getAll()
@@ -67,6 +70,18 @@ class NodRepository(
 
     suspend fun setServerPinned(id: Long, pinned: Boolean) {
         serverDao.setPinned(id, pinned)
+    }
+
+    suspend fun setServerFavorite(id: Long, favorite: Boolean) {
+        serverDao.setFavorite(id, favorite)
+    }
+
+    suspend fun recordConnectionHistory(entry: ConnectionHistoryEntity) {
+        historyDao.insert(entry)
+    }
+
+    suspend fun clearConnectionHistory() {
+        historyDao.clearAll()
     }
 
     suspend fun deleteServer(id: Long) {
@@ -242,7 +257,8 @@ class NodRepository(
                         lastSuccessAt = now,
                         lastUpdatedAt = now,
                         lastError = null,
-                        failureCount = 0
+                        failureCount = 0,
+                        successFetchCount = sub.successFetchCount + 1
                     )
                 )
                 result
@@ -336,6 +352,7 @@ class NodRepository(
         operatorDao.clearAll()
         pathMemoryDao.clearAll()
         edgeScanDao.clearAll()
+        historyDao.clearAll()
         sourceManager.clearAllCaches()
     }
 }

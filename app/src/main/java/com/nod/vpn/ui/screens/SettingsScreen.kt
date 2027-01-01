@@ -10,7 +10,6 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -18,12 +17,14 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowLeft
 import androidx.compose.material.icons.rounded.Apps
-import androidx.compose.material.icons.rounded.ArrowUpward
 import androidx.compose.material.icons.rounded.BugReport
 import androidx.compose.material.icons.rounded.DeleteForever
 import androidx.compose.material.icons.rounded.Gavel
-import androidx.compose.material.icons.rounded.NetworkCheck
+import androidx.compose.material.icons.rounded.History
+import androidx.compose.material.icons.rounded.Info
+import androidx.compose.material.icons.rounded.Memory
 import androidx.compose.material.icons.rounded.OpenInNew
 import androidx.compose.material.icons.rounded.PrivacyTip
 import androidx.compose.material3.AlertDialog
@@ -34,10 +35,11 @@ import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Slider
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -49,6 +51,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
@@ -56,35 +59,40 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.nod.vpn.R
 import com.nod.vpn.core.engine.BuildCoreCapabilities
-import com.nod.vpn.data.diagnostics.ReachabilityProbeItem
+import com.nod.vpn.data.settings.AppLanguage
 import com.nod.vpn.data.settings.AppThemeMode
-import com.nod.vpn.data.settings.EngineId
 import com.nod.vpn.data.settings.NodSettings
 import com.nod.vpn.data.settings.RoutingProfile
-import com.nod.vpn.ui.components.TagChip
 import com.nod.vpn.ui.theme.JetBrainsMonoFontFamily
 import com.nod.vpn.ui.viewmodel.InstalledAppItem
+import kotlin.math.roundToInt
 
 @Composable
 fun SettingsScreen(
     settings: NodSettings,
     capabilities: BuildCoreCapabilities,
-    diagnosticProbes: List<ReachabilityProbeItem>,
-    isProbingDiagnostics: Boolean,
     loadInstalledApps: suspend () -> List<InstalledAppItem>,
     onThemeModeChange: (AppThemeMode) -> Unit,
+    onLanguageChange: (AppLanguage) -> Unit,
     onRoutingProfileChange: (RoutingProfile) -> Unit,
+    onAutoConnectChange: (Boolean) -> Unit,
+    onAutoServerSelectionChange: (Boolean) -> Unit,
+    onAutoEngineSelectionChange: (Boolean) -> Unit,
+    onAutoSourceRefreshChange: (Boolean) -> Unit,
+    onBatteryAwareChange: (Boolean) -> Unit,
     onDataSaverChange: (Boolean) -> Unit,
     onBackgroundSearchChange: (Boolean) -> Unit,
     onAutoReconnectChange: (Boolean) -> Unit,
     onKillSwitchHintChange: (Boolean) -> Unit,
-    onToggleEngine: (EngineId) -> Unit,
-    onMoveEngineUp: (EngineId) -> Unit,
+    onConnectionTimeoutChange: (Int) -> Unit,
+    onDnsServersChange: (String, String) -> Unit,
     onToggleExcludedPackage: (String) -> Unit,
     onUpdateDnsTunnel: (Boolean, String, String) -> Unit,
     onUpdateMirrors: (String) -> Unit,
-    onRunDiagnostics: () -> Unit,
-    onCopyDiagnosticReport: () -> Unit,
+    onOpenEngineManagement: () -> Unit,
+    onOpenDiagnostics: () -> Unit,
+    onOpenHistory: () -> Unit,
+    onOpenAbout: () -> Unit,
     onClearOperatorMemory: () -> Unit,
     onClearAllData: () -> Unit
 ) {
@@ -109,27 +117,84 @@ fun SettingsScreen(
             )
         }
 
-        // Theme & Calm UX
         item {
-            SectionCard("ظاهر برنامه") {
+            SectionCard("ابزارها و صفحات مدیریت") {
+                NavigationRow(
+                    icon = Icons.Rounded.Memory,
+                    title = "مدیریت موتورهای شبکه",
+                    subtitle = "وضعیت واقعی، اولویت‌بندی و مجوز هر هسته",
+                    testTag = "open_engine_management_button",
+                    onClick = onOpenEngineManagement
+                )
+                NavigationRow(
+                    icon = Icons.Rounded.BugReport,
+                    title = "عیب‌یابی و تست دسترسی",
+                    subtitle = "آزمایش اتصال تشخیصی و کپی گزارش امن",
+                    testTag = "open_diagnostics_button",
+                    onClick = onOpenDiagnostics
+                )
+                NavigationRow(
+                    icon = Icons.Rounded.History,
+                    title = "تاریخچه اتصال‌ها",
+                    subtitle = "ثبت‌های محلی موفق و ناموفق بدون ارسال به سرور",
+                    testTag = "open_history_button",
+                    onClick = onOpenHistory
+                )
+                NavigationRow(
+                    icon = Icons.Rounded.Info,
+                    title = "درباره Nod",
+                    subtitle = "معماری، حریم خصوصی و وضعیت واقعی هسته",
+                    testTag = "open_about_button",
+                    onClick = onOpenAbout
+                )
+            }
+        }
+
+        item {
+            SectionCard("ظاهر و زبان") {
+                Text("پوسته", style = MaterialTheme.typography.labelMedium, color = scheme.onSurfaceVariant)
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     AppThemeMode.entries.forEach { mode ->
-                        val label = when (mode) {
-                            AppThemeMode.DARK -> "تاریک"
-                            AppThemeMode.LIGHT -> "روشن"
-                            AppThemeMode.SYSTEM -> "سیستم"
-                        }
                         FilterChip(
                             selected = settings.themeMode == mode,
                             onClick = { onThemeModeChange(mode) },
-                            label = { Text(label) }
+                            label = { Text(mode.labelFa) }
                         )
                     }
+                }
+                Text("زبان رابط کاربری", style = MaterialTheme.typography.labelMedium, color = scheme.onSurfaceVariant)
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    AppLanguage.entries.forEach { lang ->
+                        FilterChip(
+                            selected = settings.language == lang,
+                            onClick = { onLanguageChange(lang) },
+                            label = { Text(lang.labelFa) }
+                        )
+                    }
+                }
+                if (settings.language == AppLanguage.EN) {
+                    Text(
+                        text = "نسخه اصلی رابط کاربری به فارسی (RTL) نوشته شده و نام برند همیشه Nod است.",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = scheme.onSurfaceVariant
+                    )
                 }
             }
         }
 
-        // Routing Profile (Phase 10)
+        item {
+            SectionCard("اتوماسیون و هوشمندسازی") {
+                ToggleRow("اتصال خودکار هنگام باز شدن برنامه", settings.autoConnectOnLaunch, onAutoConnectChange)
+                ToggleRow("انتخاب خودکار بهترین سرور", settings.autoServerSelection, onAutoServerSelectionChange)
+                ToggleRow("انتخاب خودکار موتور شبکه", settings.autoEngineSelection, onAutoEngineSelectionChange)
+                ToggleRow("به‌روزرسانی خودکار منابع (WorkManager)", settings.autoSourceRefresh, onAutoSourceRefreshChange)
+                ToggleRow("حالت بهینه باتری", settings.batteryAwareMode, onBatteryAwareChange)
+                ToggleRow("جستجوی مسیر سریع‌تر در پس‌زمینه", settings.backgroundFasterSearch, onBackgroundSearchChange)
+                ToggleRow("اتصال مجدد هنگام تغییر شبکه", settings.autoReconnectOnNetworkSwitch, onAutoReconnectChange)
+                ToggleRow("حالت صرفه‌جویی داده", settings.dataSaver, onDataSaverChange)
+            }
+        }
+
         item {
             SectionCard("پروفایل مسیریابی") {
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -137,50 +202,55 @@ fun SettingsScreen(
                         FilterChip(
                             selected = settings.routingProfile == profile,
                             onClick = { onRoutingProfileChange(profile) },
-                            label = { Text(when (profile) { RoutingProfile.IRAN_DIRECT -> "ایران مستقیم"; RoutingProfile.STEALTH -> "مخفی‌کار"; RoutingProfile.SURVIVAL -> "بقا" }) }
+                            label = { Text(profile.labelFa) }
                         )
                     }
                 }
             }
         }
 
-        // Engine enable & order
         item {
-            SectionCard("اولویت و فعال‌سازی موتورها") {
-                settings.engineOrder.forEachIndexed { idx, engineId ->
-                    val cap = capabilities.engineCapability(engineId)
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Column(modifier = Modifier.weight(1f)) {
-                            Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
-                                Text(engineId.displayName, style = MaterialTheme.typography.bodyLarge)
-                                if (!cap.availableInBuild) {
-                                    TagChip("ناموجود در بیلد", scheme.error)
-                                }
-                            }
-                        }
-                        if (idx > 0) {
-                            IconButton(onClick = { onMoveEngineUp(engineId) }) {
-                                Icon(Icons.Rounded.ArrowUpward, contentDescription = "بالا بردن اولویت", modifier = Modifier.size(18.dp))
-                            }
-                        }
-                        Switch(
-                            checked = engineId in settings.enabledEngines,
-                            onCheckedChange = { onToggleEngine(engineId) }
-                        )
-                    }
+            var primaryDns by remember(settings.primaryDns) { mutableStateOf(settings.primaryDns) }
+            var secondaryDns by remember(settings.secondaryDns) { mutableStateOf(settings.secondaryDns) }
+            SectionCard("DNS و زمان انتظار اتصال") {
+                Text(
+                    text = "زمان انتظار هر آزمایش اتصال: ${settings.connectionTimeoutSeconds} ثانیه",
+                    style = MaterialTheme.typography.bodyMedium
+                )
+                Slider(
+                    value = settings.connectionTimeoutSeconds.toFloat(),
+                    onValueChange = { onConnectionTimeoutChange(it.roundToInt()) },
+                    valueRange = 3f..15f,
+                    steps = 11,
+                    modifier = Modifier.testTag("connection_timeout_slider")
+                )
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedTextField(
+                        value = primaryDns,
+                        onValueChange = { primaryDns = it },
+                        label = { Text("DNS اصلی") },
+                        singleLine = true,
+                        modifier = Modifier.weight(1f)
+                    )
+                    OutlinedTextField(
+                        value = secondaryDns,
+                        onValueChange = { secondaryDns = it },
+                        label = { Text("DNS جایگزین") },
+                        singleLine = true,
+                        modifier = Modifier.weight(1f)
+                    )
+                }
+                OutlinedButton(
+                    onClick = { onDnsServersChange(primaryDns, secondaryDns) },
+                    modifier = Modifier.testTag("save_dns_button")
+                ) {
+                    Text("ذخیره تنظیمات DNS")
                 }
             }
         }
 
-        // Connection controls & Kill Switch
         item {
-            SectionCard("رفتار اتصال") {
-                ToggleRow("جستجوی مسیر سریع‌تر در پس‌زمینه", settings.backgroundFasterSearch, onBackgroundSearchChange)
-                ToggleRow("اتصال مجدد هنگام تغییر شبکه", settings.autoReconnectOnNetworkSwitch, onAutoReconnectChange)
-                ToggleRow("حالت صرفه‌جویی باتری و داده", settings.dataSaverEnabled, onDataSaverChange)
+            SectionCard("تنظیمات سیستمی و Kill Switch") {
                 ToggleRow("یادآوری Kill Switch اندروید", settings.killSwitchEnabled, onKillSwitchHintChange)
                 OutlinedButton(
                     onClick = {
@@ -196,7 +266,9 @@ fun SettingsScreen(
                 }
                 OutlinedButton(
                     onClick = { showPerAppDialog = true },
-                    modifier = Modifier.fillMaxWidth().testTag("per_app_tunneling_button")
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("per_app_tunneling_button")
                 ) {
                     Icon(Icons.Rounded.Apps, contentDescription = null, modifier = Modifier.size(18.dp))
                     Spacer(modifier = Modifier.width(6.dp))
@@ -205,9 +277,8 @@ fun SettingsScreen(
             }
         }
 
-        // Custom GitHub Mirrors (Phase 8)
         item {
-            var mirrorText by remember(settings.userMirrors) { mutableStateOf(settings.userMirrors.joinToString("\n")) }
+            var mirrorText by remember(settings.customMirrors) { mutableStateOf(settings.customMirrors.joinToString("\n")) }
             SectionCard("آینه‌های سفارشی GitHub (اختیاری)") {
                 OutlinedTextField(
                     value = mirrorText,
@@ -218,7 +289,7 @@ fun SettingsScreen(
                     modifier = Modifier.fillMaxWidth()
                 )
                 Text(
-                    text = "نُد هیچ پروکسی شخص ثالثی را به‌طور پنهانی تزریق نمی‌کند.",
+                    text = "Nod هیچ پروکسی شخص ثالثی را به‌طور پنهانی تزریق نمی‌کند.",
                     style = MaterialTheme.typography.labelSmall,
                     color = scheme.onSurfaceVariant
                 )
@@ -226,68 +297,26 @@ fun SettingsScreen(
             }
         }
 
-        // Opt-in DNS Tunnel (Phase 10)
         item {
-            var domain by remember(settings.dnsttDomain) { mutableStateOf(settings.dnsttDomain) }
-            var resolver by remember(settings.dnsttResolver) { mutableStateOf(settings.dnsttResolver) }
+            var domain by remember(settings.dnsTunnelDomain) { mutableStateOf(settings.dnsTunnelDomain) }
+            var resolver by remember(settings.dnsTunnelResolver) { mutableStateOf(settings.dnsTunnelResolver) }
             SectionCard("حالت اضطراری تونل DNS (پیش‌فرض خاموش)") {
                 Text(
                     text = "فقط برای شرایط نزدیک به قطع کامل و سرعت بسیار پایین (متنی). نیازمند باینری libdnstt.so و دامنه/ریزولور اختصاصی است.",
                     style = MaterialTheme.typography.bodyMedium,
                     color = scheme.onSurfaceVariant
                 )
-                ToggleRow("فعال‌سازی دستی Opt-In", settings.dnsttOptInEnabled) {
+                ToggleRow("فعال‌سازی دستی Opt-In", settings.enableDnsTunnelOptIn) {
                     onUpdateDnsTunnel(it, domain, resolver)
                 }
                 OutlinedTextField(value = domain, onValueChange = { domain = it }, label = { Text("دامنه تونل") }, singleLine = true, modifier = Modifier.fillMaxWidth())
                 OutlinedTextField(value = resolver, onValueChange = { resolver = it }, label = { Text("ریزولور") }, singleLine = true, modifier = Modifier.fillMaxWidth())
-                OutlinedButton(onClick = { onUpdateDnsTunnel(settings.dnsttOptInEnabled, domain, resolver) }) {
-                    Text("ذخیره تنظیمات DNS")
+                OutlinedButton(onClick = { onUpdateDnsTunnel(settings.enableDnsTunnelOptIn, domain, resolver) }) {
+                    Text("ذخیره تنظیمات تونل DNS")
                 }
             }
         }
 
-        // Diagnostics & Reachability probes (Phase 10)
-        item {
-            SectionCard("عیب‌یابی و تست دسترسی") {
-                Text(
-                    text = "آزمایش‌های دسترسی زیر صرفاً تشخیصی هستند و تونل VPN محسوب نمی‌شوند.",
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = scheme.onSurfaceVariant
-                )
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    OutlinedButton(
-                        onClick = onRunDiagnostics,
-                        enabled = !isProbingDiagnostics,
-                        modifier = Modifier.weight(1f).testTag("run_diagnostics_button")
-                    ) {
-                        Icon(Icons.Rounded.NetworkCheck, contentDescription = null, modifier = Modifier.size(18.dp))
-                        Spacer(modifier = Modifier.width(4.dp))
-                        Text("تست دسترسی")
-                    }
-                    Button(
-                        onClick = onCopyDiagnosticReport,
-                        modifier = Modifier.weight(1f).testTag("copy_diagnostic_report_button")
-                    ) {
-                        Icon(Icons.Rounded.BugReport, contentDescription = null, modifier = Modifier.size(18.dp))
-                        Spacer(modifier = Modifier.width(4.dp))
-                        Text("کپی گزارش امن")
-                    }
-                }
-                diagnosticProbes.forEach { item ->
-                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                        Text(item.label, style = MaterialTheme.typography.bodyMedium)
-                        Text(
-                            text = if (item.reachable) "${item.latencyMs} ms" else item.note,
-                            style = MaterialTheme.typography.labelMedium.copy(fontFamily = JetBrainsMonoFontFamily),
-                            color = if (item.reachable) scheme.primary else scheme.error
-                        )
-                    }
-                }
-            }
-        }
-
-        // Privacy, Licenses & Clear All Data
         item {
             SectionCard(stringResource(R.string.privacy_title)) {
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.Top) {
@@ -316,7 +345,9 @@ fun SettingsScreen(
                 Button(
                     onClick = { showClearAllDialog = true },
                     colors = ButtonDefaults.buttonColors(containerColor = scheme.error, contentColor = scheme.onError),
-                    modifier = Modifier.fillMaxWidth().testTag("clear_all_data_button")
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("clear_all_data_button")
                 ) {
                     Icon(Icons.Rounded.DeleteForever, contentDescription = null, modifier = Modifier.size(18.dp))
                     Spacer(modifier = Modifier.width(6.dp))
@@ -379,7 +410,7 @@ fun SettingsScreen(
         AlertDialog(
             onDismissRequest = { showClearAllDialog = false },
             title = { Text("پاک‌سازی کامل داده‌ها") },
-            text = { Text("تمام سرورها، منابع، کلیدهای WARP، نتایج اسکن لبه و حافظه اپراتورها از این دستگاه پاک می‌شوند.") },
+            text = { Text("تمام سرورها، منابع، کلیدهای WARP، تاریخچه، نتایج اسکن لبه و حافظه اپراتورها از این دستگاه پاک می‌شوند.") },
             confirmButton = {
                 Button(
                     colors = ButtonDefaults.buttonColors(containerColor = scheme.error),
@@ -390,6 +421,39 @@ fun SettingsScreen(
                 TextButton(onClick = { showClearAllDialog = false }) { Text(stringResource(R.string.action_cancel)) }
             }
         )
+    }
+}
+
+@Composable
+private fun NavigationRow(
+    icon: ImageVector,
+    title: String,
+    subtitle: String,
+    testTag: String,
+    onClick: () -> Unit
+) {
+    Surface(
+        onClick = onClick,
+        shape = MaterialTheme.shapes.small,
+        color = MaterialTheme.colorScheme.surfaceVariant,
+        modifier = Modifier
+            .fillMaxWidth()
+            .testTag(testTag)
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 12.dp, vertical = 12.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            Icon(icon, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
+            Column(modifier = Modifier.weight(1f)) {
+                Text(title, style = MaterialTheme.typography.titleMedium)
+                Text(subtitle, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+            Icon(Icons.AutoMirrored.Rounded.KeyboardArrowLeft, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
     }
 }
 

@@ -58,7 +58,8 @@ data class ServerConfigEntity(
     val security: String = "none",
     val sni: String = "",
     val path: String = "",
-    val chainTag: String? = null
+    val chainTag: String? = null,
+    val isFavorite: Boolean = false
 ) {
     val protocolEnum: Protocol
         get() = Protocol.entries.firstOrNull { it.name == protocol } ?: Protocol.VLESS
@@ -86,6 +87,7 @@ data class SubscriptionEntity(
     val lastUpdatedAt: Long? = null,
     val lastError: String? = null,
     val failureCount: Int = 0,
+    val successFetchCount: Int = 0,
     val createdAt: Long = System.currentTimeMillis()
 )
 
@@ -127,6 +129,20 @@ data class EdgeScanResultEntity(
     val h2Reachable: Boolean,
     val sni: String,
     val scannedAt: Long = System.currentTimeMillis()
+)
+
+@Entity(tableName = "connection_history")
+data class ConnectionHistoryEntity(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0,
+    val engineId: String,
+    val serverName: String,
+    val pathTag: String = "",
+    val operatorDisplayName: String,
+    val delayMs: Long? = null,
+    val success: Boolean,
+    val failureReason: String? = null,
+    val durationSec: Long = 0L,
+    val connectedAt: Long = System.currentTimeMillis()
 )
 
 data class OperatorInfo(

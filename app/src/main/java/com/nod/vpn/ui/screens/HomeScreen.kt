@@ -1,6 +1,7 @@
 package com.nod.vpn.ui.screens
 
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -16,19 +17,24 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowLeft
 import androidx.compose.material.icons.rounded.ArrowDownward
 import androidx.compose.material.icons.rounded.ArrowUpward
+import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.CellTower
 import androidx.compose.material.icons.rounded.ContentPaste
 import androidx.compose.material.icons.rounded.QrCode2
 import androidx.compose.material.icons.rounded.QrCodeScanner
+import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Route
 import androidx.compose.material.icons.rounded.RssFeed
 import androidx.compose.material.icons.rounded.Timer
 import androidx.compose.material.icons.rounded.Wifi
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
@@ -43,13 +49,19 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.nod.vpn.R
+import com.nod.vpn.core.discovery.DiscoveryPhase
+import com.nod.vpn.core.discovery.DiscoveryStatus
+import com.nod.vpn.core.intelligence.CatalogSummary
 import com.nod.vpn.data.model.OperatorInfo
 import com.nod.vpn.data.model.ServerConfigEntity
 import com.nod.vpn.data.model.VpnPhase
@@ -67,10 +79,15 @@ fun HomeScreen(
     vpnState: VpnRuntimeState,
     operator: OperatorInfo,
     serverCount: Int,
+    catalogSummary: CatalogSummary,
+    discoveryStatus: DiscoveryStatus,
+    isRefreshingDiscovery: Boolean,
     activeServer: ServerConfigEntity?,
     preferredServer: ServerConfigEntity?,
     hasWarpAccount: Boolean,
     onConnectClick: () -> Unit,
+    onTriggerDiscovery: () -> Unit,
+    onOpenConnectionDetails: () -> Unit,
     onImportClipboard: () -> Unit,
     onOpenQrScanner: () -> Unit,
     onNavigateToSources: () -> Unit,
@@ -118,26 +135,39 @@ fun HomeScreen(
         horizontalAlignment = Alignment.CenterHorizontally
     ) {
         Column(
-            modifier = Modifier.widthIn(max = 560.dp).fillMaxWidth(),
+            modifier = Modifier
+                .widthIn(max = 560.dp)
+                .fillMaxWidth(),
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
-            // Top bar: brand + operator pill
+            // Top bar: Nod brand mark + operator pill
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Column {
-                    Text(
-                        text = stringResource(R.string.app_name),
-                        style = MaterialTheme.typography.headlineMedium,
-                        color = scheme.onBackground
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Image(
+                        painter = painterResource(R.drawable.ic_nod_splash_logo),
+                        contentDescription = "Nod",
+                        modifier = Modifier.size(38.dp)
                     )
-                    Text(
-                        text = stringResource(R.string.app_subtitle),
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = scheme.onSurfaceVariant
-                    )
+                    Column {
+                        Text(
+                            text = "Nod",
+                            style = MaterialTheme.typography.headlineMedium,
+                            fontWeight = FontWeight.Bold,
+                            color = scheme.onBackground
+                        )
+                        Text(
+                            text = stringResource(R.string.app_subtitle),
+                            style = MaterialTheme.typography.labelSmall,
+                            color = scheme.onSurfaceVariant
+                        )
+                    }
                 }
 
                 Surface(
@@ -166,14 +196,81 @@ fun HomeScreen(
                 }
             }
 
-            Spacer(modifier = Modifier.height(26.dp))
+            Spacer(modifier = Modifier.height(14.dp))
 
-            // Primary circular Connect orb
+            // Automatic Discovery Engine status strip
+            val discoveryAccent = when (discoveryStatus.phase) {
+                DiscoveryPhase.READY -> scheme.primary
+                DiscoveryPhase.DEGRADED -> scheme.tertiary
+                DiscoveryPhase.ERROR -> scheme.error
+                DiscoveryPhase.SYNCING_SOURCES, DiscoveryPhase.VALIDATING, DiscoveryPhase.SEEDING -> scheme.secondary
+                DiscoveryPhase.IDLE -> scheme.onSurfaceVariant
+            }
+            Surface(
+                shape = RoundedCornerShape(16.dp),
+                color = scheme.surface,
+                border = BorderStroke(1.dp, scheme.outlineVariant),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(start = 14.dp, end = 4.dp, top = 8.dp, bottom = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.AutoAwesome,
+                        contentDescription = null,
+                        tint = discoveryAccent,
+                        modifier = Modifier.size(18.dp)
+                    )
+                    Spacer(modifier = Modifier.width(10.dp))
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = discoveryStatus.phase.labelFa,
+                            style = MaterialTheme.typography.labelLarge,
+                            color = scheme.onSurface,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        val sourcesSummary = if (discoveryStatus.totalSources > 0) {
+                            "${discoveryStatus.healthySources}/${discoveryStatus.totalSources} منبع سالم"
+                        } else {
+                            "$serverCount سرور ثبت‌شده"
+                        }
+                        Text(
+                            text = "${catalogSummary.validatedConnectable} مسیر تاییدشده • $sourcesSummary",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = scheme.onSurfaceVariant,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                    IconButton(
+                        onClick = onTriggerDiscovery,
+                        enabled = !isRefreshingDiscovery,
+                        modifier = Modifier.testTag("home_sync_discovery_button")
+                    ) {
+                        if (isRefreshingDiscovery) {
+                            CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp)
+                        } else {
+                            Icon(
+                                imageVector = Icons.Rounded.Refresh,
+                                contentDescription = "همگام‌سازی خودکار",
+                                tint = scheme.primary,
+                                modifier = Modifier.size(20.dp)
+                            )
+                        }
+                    }
+                }
+            }
+
+            Spacer(modifier = Modifier.height(20.dp))
+
             ConnectOrb(phase = vpnState.phase, onClick = onConnectClick)
 
             Spacer(modifier = Modifier.height(10.dp))
 
-            // Calm plain-Persian status line
             Text(
                 text = statusText,
                 style = MaterialTheme.typography.titleLarge,
@@ -181,7 +278,6 @@ fun HomeScreen(
                 textAlign = TextAlign.Center
             )
 
-            // Active path tags & engine label
             if (!vpnState.activePathTag.isNullOrBlank() || !vpnState.activeEngineId.isNullOrBlank()) {
                 Spacer(modifier = Modifier.height(8.dp))
                 Row(
@@ -198,27 +294,41 @@ fun HomeScreen(
 
             Spacer(modifier = Modifier.height(8.dp))
 
-            // Paths timeline drawer button
-            TextButton(
-                onClick = { showPathsSheet = true },
-                modifier = Modifier.testTag("open_paths_timeline_button")
-            ) {
-                Icon(Icons.Rounded.Route, contentDescription = null, modifier = Modifier.size(18.dp))
-                Spacer(modifier = Modifier.width(6.dp))
-                val tested = vpnState.matrixTelemetry.probedThisSession
-                Text(
-                    text = if (tested > 0) "${stringResource(R.string.home_open_paths)} ($tested)" else stringResource(R.string.home_open_paths)
-                )
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                TextButton(
+                    onClick = { showPathsSheet = true },
+                    modifier = Modifier.testTag("open_paths_timeline_button")
+                ) {
+                    Icon(Icons.Rounded.Route, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Spacer(modifier = Modifier.width(6.dp))
+                    val tested = vpnState.matrixTelemetry.probedThisSession
+                    Text(
+                        text = if (tested > 0) "${stringResource(R.string.home_open_paths)} ($tested)" else stringResource(R.string.home_open_paths)
+                    )
+                }
+                TextButton(
+                    onClick = onOpenConnectionDetails,
+                    modifier = Modifier.testTag("open_connection_details_button")
+                ) {
+                    Text("جزئیات اتصال")
+                    Icon(
+                        imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowLeft,
+                        contentDescription = null,
+                        modifier = Modifier.size(18.dp)
+                    )
+                }
             }
 
-            Spacer(modifier = Modifier.height(12.dp))
+            Spacer(modifier = Modifier.height(10.dp))
 
-            // Live metrics + Sparkline card when connected
             if (vpnState.phase == VpnPhase.CONNECTED) {
                 Card(
-                    modifier = Modifier.fillMaxWidth(),
+                    onClick = onOpenConnectionDetails,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("home_metrics_card"),
                     colors = CardDefaults.cardColors(containerColor = scheme.surface),
-                    border = BorderStroke(1.dp, scheme.primary.copy(alpha = 0.25f))
+                    border = BorderStroke(1.dp, scheme.primary.copy(alpha = 0.28f))
                 ) {
                     Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                         Row(
@@ -252,7 +362,6 @@ fun HomeScreen(
                 Spacer(modifier = Modifier.height(12.dp))
             }
 
-            // Active or remembered server card
             val highlighted = activeServer ?: preferredServer
             if (highlighted != null) {
                 Card(
@@ -332,7 +441,6 @@ fun HomeScreen(
                 Spacer(modifier = Modifier.height(14.dp))
             }
 
-            // Quick import actions
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(10.dp)
@@ -377,8 +485,8 @@ fun HomeScreen(
 private fun MetricMini(
     label: String,
     value: String,
-    icon: androidx.compose.ui.graphics.vector.ImageVector? = null,
-    valueColor: androidx.compose.ui.graphics.Color = MaterialTheme.colorScheme.onSurface
+    icon: ImageVector? = null,
+    valueColor: Color = MaterialTheme.colorScheme.onSurface
 ) {
     Column(horizontalAlignment = Alignment.CenterHorizontally) {
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(3.dp)) {
@@ -407,7 +515,7 @@ private fun MetricMini(
 @Composable
 private fun QuickActionCard(
     label: String,
-    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    icon: ImageVector,
     testTag: String,
     onClick: () -> Unit,
     modifier: Modifier = Modifier

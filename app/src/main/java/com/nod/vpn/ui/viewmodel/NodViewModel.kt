@@ -11,11 +11,18 @@ import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.nod.vpn.NodApplication
 import com.nod.vpn.R
+import com.nod.vpn.background.NodWorkScheduler
+import com.nod.vpn.core.discovery.DiscoveryStatus
 import com.nod.vpn.core.engine.BuildCoreCapabilities
+import com.nod.vpn.core.engine.EngineCapabilityRegistry
+import com.nod.vpn.core.engine.EngineRegistryEntry
+import com.nod.vpn.core.intelligence.CatalogSummary
+import com.nod.vpn.core.intelligence.EndpointIntelligence
 import com.nod.vpn.data.diagnostics.DiagnosticProbe
 import com.nod.vpn.data.diagnostics.DiagnosticReportBuilder
 import com.nod.vpn.data.diagnostics.ReachabilityProbeItem
 import com.nod.vpn.data.edge.EdgeScanProgress
+import com.nod.vpn.data.model.ConnectionHistoryEntity
 import com.nod.vpn.data.model.EdgeScanResultEntity
 import com.nod.vpn.data.model.OperatorInfo
 import com.nod.vpn.data.model.OperatorPreferenceEntity
@@ -27,6 +34,7 @@ import com.nod.vpn.data.network.BundleImportResult
 import com.nod.vpn.data.network.OperatorDetector
 import com.nod.vpn.data.network.SubscriptionFetcher
 import com.nod.vpn.data.parser.ConfigParser
+import com.nod.vpn.data.settings.AppLanguage
 import com.nod.vpn.data.settings.AppThemeMode
 import com.nod.vpn.data.settings.EngineId
 import com.nod.vpn.data.settings.NodSettings
@@ -45,6 +53,8 @@ import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -62,12 +72,19 @@ class NodViewModel(application: Application) : AndroidViewModel(application) {
     private val settingsStore = container.settingsStore
     private val coreBridge = container.xrayCoreBridge
     private val edgeHunter = container.edgeHunter
+    private val discoveryEngine = container.discoveryEngine
 
     val coreCapabilities: BuildCoreCapabilities = container.coreCapabilities
     val settings: StateFlow<NodSettings> = settingsStore.settings
+    val discoveryStatus: StateFlow<DiscoveryStatus> = discoveryEngine.status
 
     val servers: StateFlow<List<ServerConfigEntity>> = repository.servers
+        .map { EndpointIntelligence.rankCandidates(it) }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
+
+    val catalogSummary: StateFlow<CatalogSummary> = servers
+        .map { EndpointIntelligence.summarizeCatalog(it) }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), CatalogSummary(0, 0, 0, 0, 0))
 
     val subscriptions: StateFlow<List<SubscriptionEntity>> = repository.subscriptions
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
@@ -78,7 +95,30 @@ class NodViewModel(application: Application) : AndroidViewModel(application) {
     val edgeResults: StateFlow<List<EdgeScanResultEntity>> = repository.edgeResults
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
 
+    val connectionHistory: StateFlow<List<ConnectionHistoryEntity>> = repository.connectionHistory
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
+
     val vpnState: StateFlow<VpnRuntimeState> = VpnStateHolder.state
+
+    private val _warpAccount = MutableStateFlow(settingsStore.loadWarpAccount())
+    val warpAccount: StateFlow<WarpAccount?> = _warpAccount.asStateFlow()
+
+    val engineRegistry: StateFlow<List<EngineRegistryEntry>> = combine(
+        _warpAccount,
+        vpnState
+    ) { warp, vpn ->
+        EngineCapabilityRegistry.buildSnapshot(
+            caps = coreCapabilities,
+            hasWarpAccount = warp != null,
+            activeEngineId = vpn.activeEngineId,
+            isConnecting = vpn.phase == VpnPhase.CONNECTING || vpn.phase == VpnPhase.TESTING || vpn.phase == VpnPhase.SWITCHING,
+            isConnected = vpn.phase == VpnPhase.CONNECTED
+        )
+    }.stateIn(
+        viewModelScope,
+        SharingStarted.WhileSubscribed(5_000),
+        EngineCapabilityRegistry.buildSnapshot(coreCapabilities, false, null, false, false)
+    )
 
     private val _currentOperator = MutableStateFlow(OperatorDetector.detectCurrent(application))
     val currentOperator: StateFlow<OperatorInfo> = _currentOperator.asStateFlow()
@@ -91,9 +131,6 @@ class NodViewModel(application: Application) : AndroidViewModel(application) {
 
     private val _isRegisteringWarp = MutableStateFlow(false)
     val isRegisteringWarp: StateFlow<Boolean> = _isRegisteringWarp.asStateFlow()
-
-    private val _warpAccount = MutableStateFlow(settingsStore.loadWarpAccount())
-    val warpAccount: StateFlow<WarpAccount?> = _warpAccount.asStateFlow()
 
     private val _edgeScanProgress = MutableStateFlow<EdgeScanProgress?>(null)
     val edgeScanProgress: StateFlow<EdgeScanProgress?> = _edgeScanProgress.asStateFlow()
@@ -114,6 +151,17 @@ class NodViewModel(application: Application) : AndroidViewModel(application) {
 
     fun refreshOperator() {
         _currentOperator.value = OperatorDetector.detectCurrent(app)
+    }
+
+    fun triggerDiscoveryNow() {
+        if (_isRefreshingSubs.value) return
+        viewModelScope.launch {
+            _isRefreshingSubs.value = true
+            val useTunnel = vpnState.value.phase == VpnPhase.CONNECTED
+            val result = discoveryEngine.runFullDiscovery(useLocalTunnelProxy = useTunnel, validateTopLimit = 12)
+            _isRefreshingSubs.value = false
+            emitMessage("کشف خودکار پایان یافت: ${result.validatedConnectable} مسیر تاییدشده از ${result.healthySources} منبع سالم")
+        }
     }
 
     fun prepareVpnIntent(): Intent? = VpnService.prepare(app)
@@ -179,9 +227,10 @@ class NodViewModel(application: Application) : AndroidViewModel(application) {
             try {
                 coreBridge.measureBatchParallel(
                     configs = currentList,
-                    maxParallel = XrayCoreBridge.MAX_PARALLEL_TESTS
+                    maxParallel = if (settings.value.batteryAwareMode) 5 else XrayCoreBridge.MAX_PARALLEL_TESTS
                 ) { result, _, _ ->
-                    repository.updateServerDelay(result.server.id, result.delayMs)
+                    if (result.delayMs > 0L) repository.recordServerSuccess(result.server.id, result.delayMs)
+                    else repository.recordServerFailure(result.server.id)
                 }
             } catch (e: Exception) {
                 emitMessage(app.getString(R.string.msg_core_error, e.localizedMessage ?: "error"))
@@ -192,9 +241,11 @@ class NodViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun toggleServerPin(server: ServerConfigEntity) {
-        viewModelScope.launch {
-            repository.setServerPinned(server.id, !server.isPinned)
-        }
+        viewModelScope.launch { repository.setServerPinned(server.id, !server.isPinned) }
+    }
+
+    fun toggleServerFavorite(server: ServerConfigEntity) {
+        viewModelScope.launch { repository.setServerFavorite(server.id, !server.isFavorite) }
     }
 
     fun deleteServer(id: Long) {
@@ -210,7 +261,7 @@ class NodViewModel(application: Application) : AndroidViewModel(application) {
                 urlInput = url,
                 mirrorGroup = mirrorGroup,
                 fetchNow = true,
-                customMirrors = settings.value.userMirrors,
+                customMirrors = settings.value.customMirrors,
                 useLocalTunnelProxy = useTunnel
             )
             _isRefreshingSubs.value = false
@@ -226,10 +277,6 @@ class NodViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    fun editSource(sub: SubscriptionEntity) {
-        viewModelScope.launch { repository.editSubscription(sub) }
-    }
-
     fun setSourceEnabled(id: Long, enabled: Boolean) {
         viewModelScope.launch { repository.setSubscriptionEnabled(id, enabled) }
     }
@@ -240,7 +287,7 @@ class NodViewModel(application: Application) : AndroidViewModel(application) {
             val useTunnel = vpnState.value.phase == VpnPhase.CONNECTED
             val res = repository.refreshSubscription(
                 subscriptionId = id,
-                customMirrors = settings.value.userMirrors,
+                customMirrors = settings.value.customMirrors,
                 useLocalTunnelProxy = useTunnel
             )
             _isRefreshingSubs.value = false
@@ -254,19 +301,7 @@ class NodViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    fun refreshAllSources() {
-        if (_isRefreshingSubs.value) return
-        viewModelScope.launch {
-            _isRefreshingSubs.value = true
-            val useTunnel = vpnState.value.phase == VpnPhase.CONNECTED
-            val (okCount, totalConfigs) = repository.refreshAllSubscriptions(
-                customMirrors = settings.value.userMirrors,
-                useLocalTunnelProxy = useTunnel
-            )
-            _isRefreshingSubs.value = false
-            emitMessage("$okCount منبع بروزرسانی شد ($totalConfigs سرور)")
-        }
-    }
+    fun refreshAllSources() = triggerDiscoveryNow()
 
     fun deleteSource(id: Long, deleteConfigs: Boolean) {
         viewModelScope.launch { repository.deleteSubscription(id, deleteConfigs) }
@@ -289,9 +324,7 @@ class NodViewModel(application: Application) : AndroidViewModel(application) {
         }
         viewModelScope.launch {
             when (val res = repository.importPeerBundle(text)) {
-                is BundleImportResult.Success -> {
-                    emitMessage("${res.configsAdded} کانفیگ و ${res.sourcesAdded} منبع وارد شد")
-                }
+                is BundleImportResult.Success -> emitMessage("${res.configsAdded} کانفیگ و ${res.sourcesAdded} منبع وارد شد")
                 is BundleImportResult.Error -> emitMessage(res.message)
             }
         }
@@ -362,8 +395,8 @@ class NodViewModel(application: Application) : AndroidViewModel(application) {
 
     fun copySanitizedDiagnosticReport() {
         val version = runCatching {
-            app.packageManager.getPackageInfo(app.packageName, 0).versionName ?: "2.0"
-        }.getOrDefault("2.0")
+            app.packageManager.getPackageInfo(app.packageName, 0).versionName ?: "1.0.0"
+        }.getOrDefault("1.0.0")
         val report = DiagnosticReportBuilder.buildSanitizedReport(
             appVersion = version,
             capabilities = coreCapabilities,
@@ -376,8 +409,11 @@ class NodViewModel(application: Application) : AndroidViewModel(application) {
         emitMessage(app.getString(R.string.msg_report_copied))
     }
 
-    fun clearOperatorPreference(operatorKey: String) {
-        viewModelScope.launch { repository.clearOperatorPreference(operatorKey) }
+    fun clearConnectionHistory() {
+        viewModelScope.launch {
+            repository.clearConnectionHistory()
+            emitMessage("تاریخچه اتصال‌ها پاک شد")
+        }
     }
 
     fun clearAllOperatorMemory() {
@@ -397,19 +433,37 @@ class NodViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    // Settings mutators
     fun setThemeMode(mode: AppThemeMode) = settingsStore.update { it.copy(themeMode = mode) }
+    fun setLanguage(lang: AppLanguage) = settingsStore.update { it.copy(language = lang) }
     fun setRoutingProfile(profile: RoutingProfile) = settingsStore.update { it.copy(routingProfile = profile) }
-    fun setDataSaver(enabled: Boolean) = settingsStore.update { it.copy(dataSaverEnabled = enabled) }
+    fun setAutoConnectOnLaunch(enabled: Boolean) = settingsStore.update { it.copy(autoConnectOnLaunch = enabled) }
+    fun setAutoServerSelection(enabled: Boolean) = settingsStore.update { it.copy(autoServerSelection = enabled) }
+    fun setAutoEngineSelection(enabled: Boolean) = settingsStore.update { it.copy(autoEngineSelection = enabled) }
+    fun setAutoSourceRefresh(enabled: Boolean) {
+        settingsStore.update { it.copy(autoSourceRefresh = enabled) }
+        if (enabled) NodWorkScheduler.schedulePeriodicSync(app, settings.value.batteryAwareMode)
+        else NodWorkScheduler.cancelPeriodicSync(app)
+    }
+    fun setBatteryAwareMode(enabled: Boolean) {
+        settingsStore.update { it.copy(batteryAwareMode = enabled) }
+        if (settings.value.autoSourceRefresh) NodWorkScheduler.schedulePeriodicSync(app, enabled)
+    }
+    fun setConnectionTimeout(seconds: Int) = settingsStore.update { it.copy(connectionTimeoutSeconds = seconds.coerceIn(3, 15)) }
+    fun setDnsServers(primary: String, secondary: String) = settingsStore.update {
+        it.copy(
+            primaryDns = primary.trim().ifBlank { "1.1.1.1" },
+            secondaryDns = secondary.trim().ifBlank { "8.8.8.8" }
+        )
+    }
+    fun setDataSaver(enabled: Boolean) = settingsStore.update { it.copy(dataSaver = enabled) }
     fun setBackgroundSearch(enabled: Boolean) = settingsStore.update { it.copy(backgroundFasterSearch = enabled) }
     fun setAutoReconnect(enabled: Boolean) = settingsStore.update { it.copy(autoReconnectOnNetworkSwitch = enabled) }
     fun setKillSwitchHint(enabled: Boolean) = settingsStore.update { it.copy(killSwitchEnabled = enabled) }
     fun toggleEngineEnabled(engineId: EngineId) = settingsStore.update { current ->
-        val next = current.enabledEngines.toMutableList()
+        val next = current.enabledEngines.toMutableSet()
         if (engineId in next && next.size > 1) next.remove(engineId) else next.add(engineId)
         current.copy(enabledEngines = next)
     }
-
     fun moveEngineUp(engineId: EngineId) = settingsStore.update { current ->
         val list = current.engineOrder.toMutableList()
         val idx = list.indexOf(engineId)
@@ -420,32 +474,22 @@ class NodViewModel(application: Application) : AndroidViewModel(application) {
         }
         current.copy(engineOrder = list)
     }
-
     fun updatePsiphonOverrides(ip: String, sni: String) = settingsStore.update {
-        it.copy(psiphonManualIp = ip.trim(), psiphonManualSni = sni.trim())
+        it.copy(psiphonManualCdnIp = ip.trim(), psiphonManualSni = sni.trim())
     }
-
-    fun updateTorBridges(bridges: String) = settingsStore.update {
-        it.copy(torCustomBridges = bridges.trim())
-    }
-
-    fun updateWorkerEndpoint(endpoint: String) = settingsStore.update {
-        it.copy(cfWorkerEndpoint = endpoint.trim())
-    }
-
+    fun updateTorBridges(bridges: String) = settingsStore.update { it.copy(torCustomBridges = bridges.trim()) }
+    fun updateWorkerEndpoint(endpoint: String) = settingsStore.update { it.copy(cfWorkerEndpoint = endpoint.trim()) }
     fun updateCustomMirrors(rawLines: String) = settingsStore.update {
         val mirrors = rawLines.lines().map { l -> l.trim() }.filter { l -> l.startsWith("https://") }
-        it.copy(userMirrors = mirrors)
+        it.copy(customMirrors = mirrors)
     }
-
     fun updateDnsTunnelSettings(optIn: Boolean, domain: String, resolver: String) = settingsStore.update {
         it.copy(
-            dnsttOptInEnabled = optIn,
-            dnsttDomain = domain.trim(),
-            dnsttResolver = resolver.trim().ifBlank { "1.1.1.1" }
+            enableDnsTunnelOptIn = optIn,
+            dnsTunnelDomain = domain.trim(),
+            dnsTunnelResolver = resolver.trim().ifBlank { "1.1.1.1" }
         )
     }
-
     fun toggleExcludedPackage(pkg: String) = settingsStore.update { current ->
         val next = current.excludedPackages.toMutableSet()
         if (pkg in next) next.remove(pkg) else next.add(pkg)
@@ -460,8 +504,7 @@ class NodViewModel(application: Application) : AndroidViewModel(application) {
                 .mapNotNull { ri ->
                     val pkg = ri.activityInfo?.packageName ?: return@mapNotNull null
                     if (pkg == app.packageName) return@mapNotNull null
-                    val label = ri.loadLabel(pm).toString()
-                    InstalledAppItem(packageName = pkg, label = label)
+                    InstalledAppItem(packageName = pkg, label = ri.loadLabel(pm).toString())
                 }
                 .distinctBy { it.packageName }
                 .sortedBy { it.label.lowercase() }

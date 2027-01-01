@@ -162,6 +162,30 @@ jobs:
       - name: Build Debug & Release APKs
         run: gradle :app:assembleDebug :app:assembleRelease --stacktrace
 
+      - name: Verify APK package structure & native libraries
+        run: |
+          set -euo pipefail
+          for apk in app/build/outputs/apk/debug/app-debug.apk app/build/outputs/apk/release/app-release.apk; do
+            echo "=== Inspecting $apk ==="
+            test -s "$apk"
+            unzip -t "$apk" > /dev/null
+            unzip -l "$apk" | grep -q "AndroidManifest.xml" || { echo "::error::$apk missing AndroidManifest.xml"; exit 1; }
+            unzip -l "$apk" | grep -q "classes.dex" || { echo "::error::$apk missing classes.dex"; exit 1; }
+            unzip -l "$apk" | grep -q "lib/arm64-v8a/libgojni.so" || { echo "::error::$apk missing lib/arm64-v8a/libgojni.so"; exit 1; }
+            unzip -l "$apk" | grep -q "lib/arm64-v8a/libhev-socks5-tunnel.so" || { echo "::error::$apk missing lib/arm64-v8a/libhev-socks5-tunnel.so"; exit 1; }
+            ls -lh "$apk"
+          done
+
+      - name: Upload build diagnostics on failure
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: nod-build-diagnostics
+          path: |
+            app/build/reports/**
+            app/build/test-results/**
+          if-no-files-found: ignore
+
       - name: Apply stable signing from GitHub Secrets (if configured)
         id: sign
         env:

@@ -11,6 +11,7 @@ import androidx.room.RoomDatabase
 import androidx.room.Update
 import androidx.room.migration.Migration
 import androidx.sqlite.db.SupportSQLiteDatabase
+import com.nod.vpn.data.model.ConnectionHistoryEntity
 import com.nod.vpn.data.model.EdgeScanResultEntity
 import com.nod.vpn.data.model.NetworkPathMemoryEntity
 import com.nod.vpn.data.model.OperatorPreferenceEntity
@@ -52,6 +53,9 @@ interface ServerConfigDao {
 
     @Query("UPDATE server_configs SET isPinned = :pinned WHERE id = :id")
     suspend fun setPinned(id: Long, pinned: Boolean)
+
+    @Query("UPDATE server_configs SET isFavorite = :favorite WHERE id = :id")
+    suspend fun setFavorite(id: Long, favorite: Boolean)
 
     @Query("DELETE FROM server_configs WHERE id = :id")
     suspend fun deleteById(id: Long)
@@ -165,15 +169,28 @@ interface EdgeScanDao {
     suspend fun clearAll()
 }
 
+@Dao
+interface ConnectionHistoryDao {
+    @Query("SELECT * FROM connection_history ORDER BY connectedAt DESC LIMIT 100")
+    fun observeRecent(): Flow<List<ConnectionHistoryEntity>>
+
+    @Insert
+    suspend fun insert(entry: ConnectionHistoryEntity): Long
+
+    @Query("DELETE FROM connection_history")
+    suspend fun clearAll()
+}
+
 @Database(
     entities = [
         ServerConfigEntity::class,
         SubscriptionEntity::class,
         OperatorPreferenceEntity::class,
         NetworkPathMemoryEntity::class,
-        EdgeScanResultEntity::class
+        EdgeScanResultEntity::class,
+        ConnectionHistoryEntity::class
     ],
-    version = 2,
+    version = 3,
     exportSchema = false
 )
 abstract class NodDatabase : RoomDatabase() {
@@ -182,6 +199,7 @@ abstract class NodDatabase : RoomDatabase() {
     abstract fun operatorPreferenceDao(): OperatorPreferenceDao
     abstract fun networkPathMemoryDao(): NetworkPathMemoryDao
     abstract fun edgeScanDao(): EdgeScanDao
+    abstract fun connectionHistoryDao(): ConnectionHistoryDao
 
     companion object {
         val MIGRATION_1_2 = object : Migration(1, 2) {
@@ -240,6 +258,29 @@ abstract class NodDatabase : RoomDatabase() {
             }
         }
 
+        val MIGRATION_2_3 = object : Migration(2, 3) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE server_configs ADD COLUMN isFavorite INTEGER NOT NULL DEFAULT 0")
+                db.execSQL("ALTER TABLE subscriptions ADD COLUMN successFetchCount INTEGER NOT NULL DEFAULT 0")
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS connection_history (
+                        id INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
+                        engineId TEXT NOT NULL,
+                        serverName TEXT NOT NULL,
+                        pathTag TEXT NOT NULL DEFAULT '',
+                        operatorDisplayName TEXT NOT NULL,
+                        delayMs INTEGER,
+                        success INTEGER NOT NULL,
+                        failureReason TEXT,
+                        durationSec INTEGER NOT NULL DEFAULT 0,
+                        connectedAt INTEGER NOT NULL DEFAULT 0
+                    )
+                    """.trimIndent()
+                )
+            }
+        }
+
         @Volatile
         private var instance: NodDatabase? = null
 
@@ -250,7 +291,7 @@ abstract class NodDatabase : RoomDatabase() {
                     NodDatabase::class.java,
                     "nod_local.db"
                 )
-                    .addMigrations(MIGRATION_1_2)
+                    .addMigrations(MIGRATION_1_2, MIGRATION_2_3)
                     .build()
                     .also { instance = it }
             }

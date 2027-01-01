@@ -6,6 +6,7 @@ import com.nod.vpn.data.model.SubscriptionEntity
 import com.nod.vpn.data.parser.ConfigParser
 import com.nod.vpn.data.security.EncryptedLocalStore
 import kotlinx.serialization.Serializable
+import kotlinx.serialization.builtins.ListSerializer
 import kotlinx.serialization.json.Json
 import java.io.File
 import java.security.MessageDigest
@@ -45,16 +46,15 @@ sealed class BundleImportResult {
 }
 
 class SourceManager(
-    private val context: Context,
-    private val encryptedStore: EncryptedLocalStore
+    private val context: Context
 ) {
     private val json = Json { ignoreUnknownKeys = true; isLenient = true; prettyPrint = false }
     private val cacheDir: File = File(context.filesDir, "encrypted_cache").apply { mkdirs() }
 
     fun loadBundledSources(): List<SubscriptionEntity> = runCatching {
         val raw = context.assets.open("sources.json").bufferedReader(Charsets.UTF_8).use { it.readText() }
-        val file = json.decodeFromString(BundledSourcesFile.serializer(), raw)
-        file.sources.mapNotNull { item ->
+        val items = json.decodeFromString(ListSerializer(BundledSourceItem.serializer()), raw)
+        items.mapNotNull { item ->
             if (!SubscriptionFetcher.isValidSubscriptionUrl(item.url)) return@mapNotNull null
             SubscriptionEntity(
                 name = item.name.take(64),
@@ -144,7 +144,7 @@ class SourceManager(
     }
 
     fun saveEncryptedSnapshot(key: String, rawBody: String) {
-        val cipher = encryptedStore.encryptToBase64(rawBody) ?: return
+        val cipher = runCatching { EncryptedLocalStore.encryptToBase64(rawBody) }.getOrNull() ?: return
         runCatching {
             File(cacheDir, "$key.enc").writeText(cipher, Charsets.UTF_8)
         }
@@ -153,7 +153,7 @@ class SourceManager(
     fun loadCachedConfigs(key: String, subscriptionId: Long, maxConfigs: Int = 250): List<ServerConfigEntity> {
         val file = File(cacheDir, "$key.enc")
         if (!file.exists()) return emptyList()
-        val raw = runCatching { encryptedStore.decryptFromBase64(file.readText(Charsets.UTF_8)) }.getOrNull()
+        val raw = runCatching { EncryptedLocalStore.decryptFromBase64(file.readText(Charsets.UTF_8)) }.getOrNull()
             ?: return emptyList()
         return ConfigParser.parseBatch(raw, subscriptionId = subscriptionId, sourceId = "cache_$subscriptionId", maxPoolSize = maxConfigs)
     }

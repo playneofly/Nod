@@ -1,6 +1,7 @@
 package com.nod.vpn.ui.screens
 
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -15,6 +16,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Add
@@ -27,6 +29,8 @@ import androidx.compose.material.icons.rounded.QrCodeScanner
 import androidx.compose.material.icons.rounded.Radar
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Speed
+import androidx.compose.material.icons.rounded.Star
+import androidx.compose.material.icons.rounded.StarBorder
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
@@ -34,6 +38,7 @@ import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
@@ -53,18 +58,32 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.nod.vpn.R
+import com.nod.vpn.core.evaluation.EndpointGrade
+import com.nod.vpn.core.evaluation.ServerEvaluationEngine
+import com.nod.vpn.core.intelligence.EndpointIntelligence
 import com.nod.vpn.data.edge.EdgeScanProgress
 import com.nod.vpn.data.model.EdgeScanResultEntity
 import com.nod.vpn.data.model.ServerConfigEntity
 import com.nod.vpn.ui.components.ProtocolBadge
 import com.nod.vpn.ui.components.TagChip
 import com.nod.vpn.ui.theme.JetBrainsMonoFontFamily
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
+
+private enum class ServerFilter(val labelFa: String, val testTag: String) {
+    ALL("همه", "filter_all_chip"),
+    CONNECTABLE("قابل اتصال", "filter_connectable_chip"),
+    FAVORITES("علاقه‌مندی‌ها", "filter_favorites_chip"),
+    PINNED("پین‌شده", "filter_pinned_chip")
+}
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -77,6 +96,7 @@ fun ServersScreen(
     edgeProgress: EdgeScanProgress?,
     onConnectServer: (ServerConfigEntity) -> Unit,
     onTogglePin: (ServerConfigEntity) -> Unit,
+    onToggleFavorite: (ServerConfigEntity) -> Unit,
     onDeleteServer: (Long) -> Unit,
     onShareQr: (ServerConfigEntity) -> Unit,
     onTestAll: () -> Unit,
@@ -91,18 +111,27 @@ fun ServersScreen(
 ) {
     val scheme = MaterialTheme.colorScheme
     var searchQuery by remember { mutableStateOf("") }
+    var activeFilter by remember { mutableStateOf(ServerFilter.ALL) }
     var showAddSheet by remember { mutableStateOf(false) }
     var showManualDialog by remember { mutableStateOf(false) }
     var showEdgeSheet by remember { mutableStateOf(false) }
 
-    val filteredServers by remember(servers, searchQuery) {
+    val filteredServers by remember(servers, searchQuery, activeFilter) {
         derivedStateOf {
             val q = searchQuery.trim().lowercase()
-            if (q.isEmpty()) servers
-            else servers.filter {
-                it.name.lowercase().contains(q) ||
-                    it.protocol.lowercase().contains(q) ||
-                    it.address.lowercase().contains(q)
+            servers.filter { entity ->
+                val passesFilter = when (activeFilter) {
+                    ServerFilter.ALL -> true
+                    ServerFilter.CONNECTABLE -> entity.isUsable && ServerEvaluationEngine.evaluateEntity(entity).connectable
+                    ServerFilter.FAVORITES -> entity.isFavorite
+                    ServerFilter.PINNED -> entity.isPinned
+                }
+                val passesQuery = q.isEmpty() ||
+                    entity.name.lowercase().contains(q) ||
+                    entity.protocol.lowercase().contains(q) ||
+                    entity.address.lowercase().contains(q) ||
+                    EndpointIntelligence.extractDeclaredRegion(entity.name).lowercase().contains(q)
+                passesFilter && passesQuery
             }
         }
     }
@@ -125,7 +154,7 @@ fun ServersScreen(
                     fontWeight = FontWeight.Bold
                 )
                 Text(
-                    text = stringResource(R.string.servers_count, servers.size),
+                    text = "${filteredServers.size} از ${servers.size} سرور",
                     style = MaterialTheme.typography.labelMedium,
                     color = scheme.onSurfaceVariant
                 )
@@ -176,18 +205,36 @@ fun ServersScreen(
                 if (isTestingAll) {
                     CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
                 } else {
-                    Icon(Icons.Rounded.Speed, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Icon(Icons.Rounded.Speed, contentDescription = "تست همه سرورها", modifier = Modifier.size(18.dp))
                 }
             }
         }
 
-        Spacer(modifier = Modifier.height(10.dp))
+        Spacer(modifier = Modifier.height(8.dp))
+
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .horizontalScroll(rememberScrollState()),
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            ServerFilter.entries.forEach { filter ->
+                FilterChip(
+                    selected = activeFilter == filter,
+                    onClick = { activeFilter = filter },
+                    label = { Text(filter.labelFa) },
+                    modifier = Modifier.testTag(filter.testTag)
+                )
+            }
+        }
+
+        Spacer(modifier = Modifier.height(8.dp))
 
         if (filteredServers.isEmpty()) {
             Card(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(top = 24.dp),
+                    .padding(top = 20.dp),
                 colors = CardDefaults.cardColors(containerColor = scheme.surfaceVariant)
             ) {
                 Column(
@@ -195,13 +242,13 @@ fun ServersScreen(
                     horizontalAlignment = Alignment.CenterHorizontally
                 ) {
                     Text(
-                        text = stringResource(R.string.servers_empty_title),
+                        text = if (servers.isEmpty()) stringResource(R.string.servers_empty_title) else "سروری با این فیلتر پیدا نشد",
                         style = MaterialTheme.typography.titleMedium,
                         fontWeight = FontWeight.SemiBold
                     )
                     Spacer(modifier = Modifier.height(6.dp))
                     Text(
-                        text = stringResource(R.string.servers_empty_body),
+                        text = if (servers.isEmpty()) stringResource(R.string.servers_empty_body) else "فیلتر یا عبارت جستجو را تغییر دهید.",
                         style = MaterialTheme.typography.bodyMedium,
                         color = scheme.onSurfaceVariant
                     )
@@ -218,6 +265,7 @@ fun ServersScreen(
                         isActive = server.id == activeServerId,
                         onClick = { onConnectServer(server) },
                         onTogglePin = { onTogglePin(server) },
+                        onToggleFavorite = { onToggleFavorite(server) },
                         onShareQr = { onShareQr(server) },
                         onDelete = { onDeleteServer(server.id) }
                     )
@@ -279,7 +327,9 @@ fun ServersScreen(
                     placeholder = { Text(stringResource(R.string.servers_manual_hint)) },
                     minLines = 3,
                     maxLines = 6,
-                    modifier = Modifier.fillMaxWidth().testTag("manual_config_input")
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("manual_config_input")
                 )
             },
             confirmButton = {
@@ -313,10 +363,22 @@ private fun ServerItemCard(
     isActive: Boolean,
     onClick: () -> Unit,
     onTogglePin: () -> Unit,
+    onToggleFavorite: () -> Unit,
     onShareQr: () -> Unit,
     onDelete: () -> Unit
 ) {
     val scheme = MaterialTheme.colorScheme
+    val eval = remember(server) { ServerEvaluationEngine.evaluateEntity(server) }
+    val declaredRegion = remember(server.name) { EndpointIntelligence.extractDeclaredRegion(server.name) }
+    val timeFmt = remember { SimpleDateFormat("MM/dd HH:mm", Locale.US) }
+
+    val gradeColor = when (eval.grade) {
+        EndpointGrade.EXCELLENT -> scheme.primary
+        EndpointGrade.GOOD -> scheme.secondary
+        EndpointGrade.AVERAGE, EndpointGrade.UNSTABLE -> scheme.tertiary
+        EndpointGrade.OFFLINE, EndpointGrade.UNSUPPORTED, EndpointGrade.AUTH_REQUIRED -> scheme.error
+    }
+
     Surface(
         onClick = onClick,
         enabled = server.isUsable,
@@ -326,71 +388,105 @@ private fun ServerItemCard(
             width = if (isActive) 1.5.dp else 1.dp,
             color = if (isActive) scheme.primary else scheme.outlineVariant
         ),
-        modifier = Modifier.fillMaxWidth().testTag("server_item_card_${server.id}")
+        modifier = Modifier
+            .fillMaxWidth()
+            .testTag("server_item_card_${server.id}")
     ) {
-        Row(
-            modifier = Modifier.padding(start = 14.dp, end = 4.dp, top = 10.dp, bottom = 10.dp),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Column(modifier = Modifier.weight(1f)) {
-                Text(
-                    text = server.name,
-                    style = MaterialTheme.typography.titleMedium,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    color = if (server.isUsable) scheme.onSurface else scheme.onSurfaceVariant
-                )
-                Spacer(modifier = Modifier.height(5.dp))
-                Row(
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    ProtocolBadge(server.protocolEnum, unsupported = !server.isUsable)
-                    if (!server.isUsable) {
-                        TagChip(label = server.unsupportedReason ?: "UNSUPPORTED", accent = scheme.error)
-                    } else {
-                        val delay = server.lastDelayMs
-                        val delayLabel = when {
-                            delay == null -> stringResource(R.string.servers_delay_untested)
-                            delay < 0 -> stringResource(R.string.servers_delay_failed)
-                            else -> "$delay ms"
+        Column(modifier = Modifier.padding(start = 14.dp, end = 6.dp, top = 12.dp, bottom = 6.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = server.name,
+                        style = MaterialTheme.typography.titleMedium,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        color = if (server.isUsable) scheme.onSurface else scheme.onSurfaceVariant
+                    )
+                    Spacer(modifier = Modifier.height(6.dp))
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier.horizontalScroll(rememberScrollState())
+                    ) {
+                        ProtocolBadge(server.protocolEnum, unsupported = !server.isUsable)
+                        if (!server.isUsable) {
+                            TagChip(label = server.unsupportedReason ?: "UNSUPPORTED", accent = scheme.error)
+                        } else {
+                            TagChip(
+                                label = if (eval.score > 0) "${eval.grade.labelFa} (${eval.score})" else eval.grade.labelFa,
+                                accent = gradeColor
+                            )
+                            val delay = server.lastDelayMs
+                            val delayLabel = when {
+                                delay == null -> stringResource(R.string.servers_delay_untested)
+                                delay < 0 -> stringResource(R.string.servers_delay_failed)
+                                else -> "$delay ms"
+                            }
+                            Text(
+                                text = delayLabel,
+                                style = MaterialTheme.typography.labelSmall.copy(fontFamily = JetBrainsMonoFontFamily),
+                                color = when {
+                                    delay == null -> scheme.onSurfaceVariant
+                                    delay < 0 -> scheme.error
+                                    delay < 400 -> scheme.primary
+                                    else -> scheme.tertiary
+                                }
+                            )
+                            if (declaredRegion.isNotEmpty()) {
+                                TagChip(label = declaredRegion, accent = scheme.secondary)
+                            }
                         }
-                        val delayColor = when {
-                            delay == null -> scheme.onSurfaceVariant
-                            delay < 0 -> scheme.error
-                            delay < 400 -> scheme.primary
-                            else -> scheme.tertiary
-                        }
-                        Text(
-                            text = delayLabel,
-                            style = MaterialTheme.typography.labelSmall.copy(fontFamily = JetBrainsMonoFontFamily),
-                            color = delayColor
-                        )
                     }
                 }
             }
-            IconButton(onClick = onTogglePin) {
-                Icon(
-                    imageVector = Icons.Rounded.PushPin,
-                    contentDescription = stringResource(R.string.servers_pin_cd),
-                    tint = if (server.isPinned) scheme.primary else scheme.onSurfaceVariant,
-                    modifier = Modifier.size(20.dp)
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                val lastTestText = server.lastTestedAt?.let { "تست: ${timeFmt.format(Date(it))}" } ?: "تست‌نشده"
+                Text(
+                    text = lastTestText,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = scheme.onSurfaceVariant
                 )
-            }
-            IconButton(onClick = onShareQr) {
-                Icon(
-                    imageVector = Icons.Rounded.QrCode2,
-                    contentDescription = stringResource(R.string.servers_share_cd),
-                    modifier = Modifier.size(20.dp)
-                )
-            }
-            IconButton(onClick = onDelete) {
-                Icon(
-                    imageVector = Icons.Rounded.DeleteOutline,
-                    contentDescription = stringResource(R.string.servers_delete_cd),
-                    tint = scheme.error.copy(alpha = 0.85f),
-                    modifier = Modifier.size(20.dp)
-                )
+                Row {
+                    IconButton(
+                        onClick = onToggleFavorite,
+                        modifier = Modifier.testTag("server_favorite_button_${server.id}")
+                    ) {
+                        Icon(
+                            imageVector = if (server.isFavorite) Icons.Rounded.Star else Icons.Rounded.StarBorder,
+                            contentDescription = "علاقه‌مندی",
+                            tint = if (server.isFavorite) scheme.tertiary else scheme.onSurfaceVariant,
+                            modifier = Modifier.size(20.dp)
+                        )
+                    }
+                    IconButton(onClick = onTogglePin) {
+                        Icon(
+                            imageVector = Icons.Rounded.PushPin,
+                            contentDescription = stringResource(R.string.servers_pin_cd),
+                            tint = if (server.isPinned) scheme.primary else scheme.onSurfaceVariant,
+                            modifier = Modifier.size(20.dp)
+                        )
+                    }
+                    IconButton(onClick = onShareQr) {
+                        Icon(
+                            imageVector = Icons.Rounded.QrCode2,
+                            contentDescription = stringResource(R.string.servers_share_cd),
+                            modifier = Modifier.size(20.dp)
+                        )
+                    }
+                    IconButton(onClick = onDelete) {
+                        Icon(
+                            imageVector = Icons.Rounded.DeleteOutline,
+                            contentDescription = stringResource(R.string.servers_delete_cd),
+                            tint = scheme.error.copy(alpha = 0.85f),
+                            modifier = Modifier.size(20.dp)
+                        )
+                    }
+                }
             }
         }
     }
@@ -398,7 +494,7 @@ private fun ServerItemCard(
 
 @Composable
 private fun SheetActionRow(
-    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    icon: ImageVector,
     title: String,
     subtitle: String,
     onClick: () -> Unit
@@ -486,7 +582,9 @@ private fun EdgeHunterSheet(
                 Button(
                     onClick = { onStartScan(manualIp, sni) },
                     enabled = !isScanning,
-                    modifier = Modifier.weight(1f).testTag("edge_scan_start_button")
+                    modifier = Modifier
+                        .weight(1f)
+                        .testTag("edge_scan_start_button")
                 ) {
                     Text("شروع اسکن")
                 }
@@ -499,7 +597,9 @@ private fun EdgeHunterSheet(
                 LazyColumn(modifier = Modifier.fillMaxWidth().heightIn(max = 220.dp)) {
                     items(edgeResults.take(15), key = { "${it.ip}:${it.port}:${it.operatorKey}" }) { r ->
                         Row(
-                            modifier = Modifier.fillMaxWidth().padding(vertical = 6.dp),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(vertical = 6.dp),
                             horizontalArrangement = Arrangement.SpaceBetween,
                             verticalAlignment = Alignment.CenterVertically
                         ) {

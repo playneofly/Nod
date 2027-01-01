@@ -8,15 +8,14 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Security
@@ -33,7 +32,6 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -50,6 +48,8 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.nod.vpn.R
+import com.nod.vpn.core.discovery.DiscoveryPhase
+import com.nod.vpn.core.discovery.DiscoveryStatus
 import com.nod.vpn.core.engine.BuildCoreCapabilities
 import com.nod.vpn.data.model.SubscriptionEntity
 import com.nod.vpn.data.settings.NodSettings
@@ -65,6 +65,7 @@ fun SourcesScreen(
     sources: List<SubscriptionEntity>,
     settings: NodSettings,
     capabilities: BuildCoreCapabilities,
+    discoveryStatus: DiscoveryStatus,
     warpAccount: WarpAccount?,
     isRefreshing: Boolean,
     isRegisteringWarp: Boolean,
@@ -82,6 +83,7 @@ fun SourcesScreen(
     val scheme = MaterialTheme.colorScheme
     var showAddDialog by remember { mutableStateOf(false) }
     var deleteTarget by remember { mutableStateOf<SubscriptionEntity?>(null) }
+    val dateFmt = remember { SimpleDateFormat("MM/dd HH:mm", Locale.US) }
 
     LazyColumn(
         modifier = Modifier
@@ -110,7 +112,7 @@ fun SourcesScreen(
                         if (isRefreshing) {
                             CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
                         } else {
-                            Icon(Icons.Rounded.Refresh, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Icon(Icons.Rounded.Refresh, contentDescription = "همگام‌سازی همه", modifier = Modifier.size(18.dp))
                         }
                     }
                     Button(
@@ -125,7 +127,53 @@ fun SourcesScreen(
             }
         }
 
-        // WARP Engine card (Phase 5)
+        // Nod Discovery Engine banner
+        item {
+            val accent = when (discoveryStatus.phase) {
+                DiscoveryPhase.READY -> scheme.primary
+                DiscoveryPhase.DEGRADED -> scheme.tertiary
+                DiscoveryPhase.ERROR -> scheme.error
+                else -> scheme.secondary
+            }
+            Card(
+                modifier = Modifier.fillMaxWidth(),
+                colors = CardDefaults.cardColors(containerColor = scheme.surface),
+                border = BorderStroke(1.dp, accent.copy(alpha = 0.35f))
+            ) {
+                Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Icon(Icons.Rounded.AutoAwesome, contentDescription = null, tint = accent)
+                        Text("Nod Discovery Engine", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+                        Spacer(modifier = Modifier.weight(1f))
+                        TagChip(discoveryStatus.phase.labelFa, accent)
+                    }
+                    Text(
+                        text = "منابع سالم: ${discoveryStatus.healthySources}/${discoveryStatus.totalSources} • " +
+                            "کشف‌شده: ${discoveryStatus.discoveredEndpoints} • تاییدشده: ${discoveryStatus.validatedConnectable}",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = scheme.onSurfaceVariant
+                    )
+                    val lastSyncLabel = discoveryStatus.lastSyncEpochMs?.let {
+                        "آخرین همگام‌سازی: ${dateFmt.format(Date(it))}"
+                    } ?: "هنوز همگام‌سازی انجام نشده است"
+                    Text(lastSyncLabel, style = MaterialTheme.typography.labelSmall, color = scheme.onSurfaceVariant)
+                    if (!discoveryStatus.lastError.isNullOrBlank()) {
+                        Text(discoveryStatus.lastError, style = MaterialTheme.typography.labelSmall, color = scheme.error)
+                    }
+                    OutlinedButton(
+                        onClick = onRefreshAll,
+                        enabled = !isRefreshing,
+                        modifier = Modifier.testTag("sources_sync_now_button")
+                    ) {
+                        Icon(Icons.Rounded.Refresh, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text("همگام‌سازی و اعتبارسنجی اکنون")
+                    }
+                }
+            }
+        }
+
+        // WARP Engine card
         item {
             Card(
                 modifier = Modifier.fillMaxWidth(),
@@ -171,7 +219,7 @@ fun SourcesScreen(
             }
         }
 
-        // Psiphon CDN override card (Phase 3)
+        // Psiphon CDN override card
         item {
             var psIp by remember(settings.psiphonManualIp) { mutableStateOf(settings.psiphonManualIp) }
             var psSni by remember(settings.psiphonManualSni) { mutableStateOf(settings.psiphonManualSni) }
@@ -222,7 +270,7 @@ fun SourcesScreen(
             }
         }
 
-        // Tor Bridges card (Phase 4)
+        // Tor Bridges card
         item {
             var bridges by remember(settings.torCustomBridges) { mutableStateOf(settings.torCustomBridges) }
             Card(
@@ -255,7 +303,7 @@ fun SourcesScreen(
             }
         }
 
-        // Optional CF Worker/Pages endpoint (Phase 7)
+        // Optional CF Worker/Pages endpoint
         item {
             var worker by remember(settings.cfWorkerEndpoint) { mutableStateOf(settings.cfWorkerEndpoint) }
             Card(
@@ -279,7 +327,6 @@ fun SourcesScreen(
             }
         }
 
-        // Editable sources list (Phase 2 & 8)
         item {
             Text(
                 text = "فهرست منابع اشتراک (${sources.size})",
@@ -384,9 +431,8 @@ private fun SourceRowCard(
             ) {
                 Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
                     TagChip("${sub.serverCount} سرور", scheme.primary)
+                    TagChip("موفق ${sub.successFetchCount} / خطا ${sub.failureCount}", if (sub.failureCount > 0) scheme.tertiary else scheme.secondary)
                     if (!sub.etag.isNullOrBlank()) TagChip("ETag", scheme.secondary)
-                    val timeTxt = sub.lastSuccessAt?.let { dateFmt.format(Date(it)) } ?: "تست‌نشده"
-                    Text(timeTxt, style = MaterialTheme.typography.labelSmall, color = scheme.onSurfaceVariant)
                 }
                 Row {
                     IconButton(onClick = onRefresh) {
@@ -397,6 +443,8 @@ private fun SourceRowCard(
                     }
                 }
             }
+            val timeTxt = sub.lastSuccessAt?.let { "آخرین دریافت موفق: ${dateFmt.format(Date(it))}" } ?: "تست‌نشده"
+            Text(timeTxt, style = MaterialTheme.typography.labelSmall, color = scheme.onSurfaceVariant)
             if (!sub.lastError.isNullOrBlank()) {
                 Text(
                     text = "خطا: ${sub.lastError}",

@@ -32,6 +32,7 @@ import com.nod.vpn.core.engine.PsiphonEngine
 import com.nod.vpn.core.engine.TorEngine
 import com.nod.vpn.core.engine.WarpEngine
 import com.nod.vpn.core.engine.XrayEngine
+import com.nod.vpn.data.model.ConnectionHistoryEntity
 import com.nod.vpn.data.model.OperatorInfo
 import com.nod.vpn.data.model.Protocol
 import com.nod.vpn.data.model.VpnPhase
@@ -287,8 +288,8 @@ class NodVpnService : VpnService() {
                 .addAddress(Tun2SocksBridge.TUN_IPV6, 126)
                 .addRoute("0.0.0.0", 0)
                 .addRoute("::", 0)
-                .addDnsServer("1.1.1.1")
-                .addDnsServer("8.8.8.8")
+                .addDnsServer(settings.primaryDns.ifBlank { "1.1.1.1" })
+                .addDnsServer(settings.secondaryDns.ifBlank { "8.8.8.8" })
 
             // Disallow Nod itself plus any user-excluded apps (per-app tunneling)
             runCatching { builder.addDisallowedApplication(packageName) }
@@ -310,22 +311,36 @@ class NodVpnService : VpnService() {
             )
 
             // HARD RULE: Only enter CONNECTED after a real HTTP 204 check through the active tunnel!
+            val verifyTimeoutMs = settings.connectionTimeoutSeconds.coerceIn(3, 15) * 1000
             val httpPort = engine.capabilities.localHttpPort
             val verifyResult = if (httpPort != null) {
                 ConnectivityVerifier.verifyThroughLocalProxy(
                     proxyType = java.net.Proxy.Type.HTTP,
                     port = httpPort,
-                    timeoutMs = 6000
+                    timeoutMs = verifyTimeoutMs
                 )
             } else {
-                val coreDelay = engine.checkActiveHealth(6000L)
+                val coreDelay = engine.checkActiveHealth(verifyTimeoutMs.toLong())
                 com.nod.vpn.core.engine.Http204CheckResult(passed = coreDelay > 0L, delayMs = coreDelay)
             }
 
             if (!verifyResult.passed) {
-                stopTunnelEngines()
+                stopTunnelEnginesSuspend()
                 tuple.serverId?.let { repository.recordServerFailure(it) }
                 repository.recordTupleFailure(operator.key, tuple.canonicalKey, tuple.engineId.name, tuple.displayName)
+                runCatching {
+                    repository.recordConnectionHistory(
+                        ConnectionHistoryEntity(
+                            engineId = tuple.engineId.name,
+                            serverName = tuple.displayName,
+                            pathTag = tuple.pathTag.labelFa,
+                            operatorDisplayName = operator.displayName,
+                            delayMs = null,
+                            success = false,
+                            failureReason = "HTTP 204 Verification Failed"
+                        )
+                    )
+                }
                 return false
             }
 
@@ -347,6 +362,18 @@ class NodVpnService : VpnService() {
                 repository.getServerById(id)?.let { srv ->
                     repository.rememberWorkingServer(operator, srv, finalDelay)
                 }
+            }
+            runCatching {
+                repository.recordConnectionHistory(
+                    ConnectionHistoryEntity(
+                        engineId = tuple.engineId.name,
+                        serverName = tuple.displayName,
+                        pathTag = tuple.pathTag.labelFa,
+                        operatorDisplayName = operator.displayName,
+                        delayMs = finalDelay,
+                        success = true
+                    )
+                )
             }
 
             val connectedNow = System.currentTimeMillis()
